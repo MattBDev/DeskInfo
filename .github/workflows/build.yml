@@ -27,7 +27,15 @@ jobs:
       run:
         working-directory: engine
     steps:
-      - uses: actions/checkout@v4
+      # The repository uses SHA-256 object IDs, which actions/checkout can't fetch.
+      - name: Checkout
+        shell: bash
+        working-directory: .
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
       - name: Rust toolchain
         run: |
           rustup update stable --no-self-update

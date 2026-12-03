@@ -48,3 +48,9 @@ The **Rust `windows-reactor`** crate does fit, and it's the better match for "le
 .NET 11 dependency. If the preview crate turns out to be blocking, the fallback is the C# WinUI 3
 app on .NET 11 (supported until 2028-11-14), which talks to the engine through `--preview`,
 `--tokens --json` and `--info-json`. Those CLI commands stay in place for that reason.
+
+## CI checkout
+
+This repository uses SHA-256 object IDs (`git rev-parse --show-object-format` prints `sha256`).
+`actions/checkout` only handles SHA-1 repositories and fails with "couldn't find remote ref", so the
+workflow does the checkout itself with `git init --object-format=sha256` + `git fetch <sha>`.
