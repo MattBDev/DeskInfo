@@ -227,17 +227,18 @@ impl Config {
             .ok()
             .and_then(|v| v.get("background").cloned())
             .is_some();
-        if let Some(img) = self.wallpaper_override.take() {
-            if !img.trim().is_empty() && !has_background {
-                self.background.mode = "Image".into();
-                self.background.image = img;
-                self.background.image_position = "Fill".into();
-            }
+        if let Some(img) = self.wallpaper_override.take()
+            && !img.trim().is_empty()
+            && !has_background
+        {
+            self.background.mode = "Image".into();
+            self.background.image = img;
+            self.background.image_position = "Fill".into();
         }
-        if let Some(c) = self.fallback_background_color.take() {
-            if !has_background {
-                self.background.color = c;
-            }
+        if let Some(c) = self.fallback_background_color.take()
+            && !has_background
+        {
+            self.background.color = c;
         }
     }
 }
@@ -367,7 +368,8 @@ mod tests {
 
     #[test]
     fn explicit_background_wins_over_v1_keys() {
-        let j = r##"{"wallpaperOverride":"x.jpg","background":{"mode":"Color","color":"#FF112233"}}"##;
+        let j =
+            r##"{"wallpaperOverride":"x.jpg","background":{"mode":"Color","color":"#FF112233"}}"##;
         let c = Config::from_json(j).unwrap();
         assert_eq!(c.background.mode, "Color");
         assert_eq!(c.background.color, "#FF112233");

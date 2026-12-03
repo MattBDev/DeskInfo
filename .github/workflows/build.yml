@@ -78,3 +78,118 @@ jobs:
         with:
           name: engine-${{ matrix.arch }}
           path: engine/target/${{ matrix.target }}/release/DeskInfo.exe
+
+  settings:
+    name: Settings app (${{ matrix.arch }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+    defaults:
+      run:
+        working-directory: settings
+    steps:
+      - name: Checkout
+        shell: bash
+        working-directory: .
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            settings/target
+          key: settings-${{ matrix.target }}-${{ hashFiles('settings/Cargo.lock') }}
+      - name: Lints
+        if: matrix.arch == 'x64'
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --target ${{ matrix.target }} -- -D warnings
+      - name: Build (self-contained Windows App Runtime)
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Collect
+        shell: pwsh
+        run: |
+          $src = "target/${{ matrix.target }}/release"
+          $dst = "../dist/Settings"
+          New-Item -ItemType Directory -Force $dst | Out-Null
+          $skipDirs = 'build', 'deps', 'examples', 'incremental', '.fingerprint'
+          Get-ChildItem $src | Where-Object {
+              if ($_.PSIsContainer) { $skipDirs -notcontains $_.Name }
+              else { $_.Extension -notin '.d', '.pdb', '.lock' -and $_.Name -ne '.cargo-lock' }
+          } | Copy-Item -Destination $dst -Recurse -Force
+          $size = (Get-ChildItem $dst -Recurse -File | Measure-Object Length -Sum).Sum
+          $exe = Get-Item "$dst/DeskInfoSettings.exe"
+          "Settings ${{ matrix.arch }}: exe **$([math]::Round($exe.Length / 1KB)) KB**, folder with runtime **$([math]::Round($size / 1MB, 1)) MB**" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: settings-${{ matrix.arch }}
+          path: dist/Settings
+
+  package:
+    name: Package (${{ matrix.arch }})
+    needs: [engine, settings]
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-${{ matrix.arch }}
+          path: pkg/DeskInfo
+      - uses: actions/download-artifact@v4
+        with:
+          name: settings-${{ matrix.arch }}
+          path: pkg/DeskInfo/Settings
+      - name: Zip
+        shell: pwsh
+        run: |
+          Copy-Item README.md pkg/DeskInfo/
+          Compress-Archive -Path pkg/DeskInfo/* -DestinationPath DeskInfo-win-${{ matrix.arch }}.zip
+          "Zip ${{ matrix.arch }}: **$([math]::Round((Get-Item DeskInfo-win-${{ matrix.arch }}.zip).Length / 1MB, 1)) MB**" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+      - name: Settings app smoke test
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: ./ci/settings-smoke.ps1 -Dir pkg/DeskInfo -Out settings-smoke
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.arch == 'x64'
+        with:
+          name: settings-smoke
+          path: settings-smoke
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskInfo-win-${{ matrix.arch }}
+          path: pkg/DeskInfo
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "DeskInfo $GITHUB_REF_NAME" --generate-notes || true
+          gh release upload "$GITHUB_REF_NAME" "DeskInfo-win-${{ matrix.arch }}.zip" --repo "$GITHUB_REPOSITORY" --clobber

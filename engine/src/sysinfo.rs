@@ -485,13 +485,16 @@ fn volumes(fixed_only: bool) -> String {
 
 // ---------------------------------------------------------------------------- network
 
+// Host-side virtual adapters. Plain "Hyper-V" is deliberately absent: a VM's own NIC is the
+// "Microsoft Hyper-V Network Adapter", and that one is real from the guest's point of view.
 const VIRTUAL_HINTS: &[&str] = &[
-    "hyper-v",
+    "hyper-v virtual",
     "vethernet",
     "vmware",
     "virtualbox",
     "wsl",
-    "virtual",
+    "virtual adapter",
+    "virtual ethernet",
     "bluetooth",
     "loopback",
     "tap-",
@@ -527,6 +530,7 @@ fn mask(prefix: u8) -> String {
 
 fn adapters(hide_virtual: bool) -> Vec<Nic> {
     let mut out = Vec::new();
+    let mut hidden = Vec::new();
     unsafe {
         let flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
         let mut size = 32 * 1024u32;
@@ -557,12 +561,8 @@ fn adapters(hide_virtual: bool) -> Vec<Nic> {
             }
             let name = ad.FriendlyName.to_string().unwrap_or_default();
             let description = ad.Description.to_string().unwrap_or_default();
-            if hide_virtual {
-                let (n, d) = (name.to_lowercase(), description.to_lowercase());
-                if VIRTUAL_HINTS.iter().any(|h| n.contains(h) || d.contains(h)) {
-                    continue;
-                }
-            }
+            let (n, d) = (name.to_lowercase(), description.to_lowercase());
+            let is_virtual = hide_virtual && VIRTUAL_HINTS.iter().any(|h| n.contains(h) || d.contains(h));
             let mut nic = Nic {
                 mac: ad.PhysicalAddress[..(ad.PhysicalAddressLength as usize).min(8)]
                     .iter()
@@ -618,8 +618,12 @@ fn adapters(hide_virtual: bool) -> Vec<Nic> {
                     nic.dhcp.push(ip.to_string());
                 }
             }
-            out.push(nic);
+            if is_virtual { hidden.push(nic) } else { out.push(nic) }
         }
+    }
+    // If everything looked virtual (a VM guest, say), showing something beats showing nothing.
+    if out.is_empty() {
+        out = hidden;
     }
     // The adapter with a default gateway carries the traffic, so list it first.
     out.sort_by_key(|n| (n.gateways.is_empty(), n.name.to_lowercase()));
