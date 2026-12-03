@@ -329,7 +329,7 @@ fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None).map(|m| m.into()).unwrap_or_default();
         // Icon resource 1 if the exe has one, otherwise the standard "information" icon.
-        d.hIcon = LoadIconW(Some(hinst), PCWSTR(1 as *const u16))
+        d.hIcon = LoadIconW(Some(hinst), PCWSTR(std::ptr::without_provenance(1)) /* MAKEINTRESOURCE(1) */)
             .or_else(|_| LoadIconW(None, IDI_INFORMATION))
             .unwrap_or_default();
     }

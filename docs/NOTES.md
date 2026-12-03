@@ -44,7 +44,7 @@ The **Rust `windows-reactor`** crate does fit, and it's the better match for "le
   (self-contained), and an MSIX can be added later and self-signed (see `winapp package` / `winapp cert`).
 
 **Decision:** the settings app is built with Rust `windows-reactor` (crate `settings/`,
-`DeskInfo.Settings.exe`, shipped in the `Settings\` folder next to `DeskInfo.exe`). That drops the
+`DeskInfoSettings.exe`, shipped in the `Settings\` folder next to `DeskInfo.exe`). That drops the
 .NET 11 dependency. If the preview crate turns out to be blocking, the fallback is the C# WinUI 3
 app on .NET 11 (supported until 2028-11-14), which talks to the engine through `--preview`,
 `--tokens --json` and `--info-json`. Those CLI commands stay in place for that reason.

@@ -207,7 +207,7 @@ impl Paths {
         }
     }
     pub fn settings_app() -> PathBuf {
-        Self::exe_dir().join("Settings").join("DeskInfo.Settings.exe")
+        Self::exe_dir().join("Settings").join("DeskInfoSettings.exe")
     }
 }
 

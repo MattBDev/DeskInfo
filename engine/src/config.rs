@@ -121,6 +121,7 @@ pub struct Export {
 fn is_zero(v: &u32) -> bool {
     *v == 0
 }
+#[allow(clippy::ptr_arg)] // serde's skip_serializing_if passes &String
 fn is_line_type(v: &String) -> bool {
     v.is_empty() || v.eq_ignore_ascii_case("line")
 }
@@ -294,6 +295,7 @@ pub fn parse_align(s: &str) -> HAlign {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)] // names match Windows' wallpaper styles
 pub enum Fit {
     Center,
     Tile,
