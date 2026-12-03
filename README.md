@@ -4,7 +4,7 @@ A BgInfo-style tool: it draws system information onto your desktop wallpaper. Un
 
 It comes in two parts:
 
-- **`DeskInfo.exe`**: the engine. It's a ~700 KB native Rust exe with no runtime to install. It draws the info, and with `--watch` it stays resident using about 5 MB of private memory and 0% CPU while idle.
+- **`DeskInfo.exe`**: the engine. It's a ~550 KB native Rust exe with no runtime to install. It draws the info, and with `--watch` it stays resident using about 5 MB of private memory and 0% CPU while idle.
 - **`Settings\DeskInfoSettings.exe`**: an optional WinUI 3 settings app with a live preview. It only runs while it's open, and it carries its own Windows App Runtime, so nothing needs to be installed.
 
 ## Why BgInfo breaks your wallpaper
