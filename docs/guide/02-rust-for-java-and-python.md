@@ -124,7 +124,8 @@ A **lifetime** like `'a` in `struct Options<'a> { preview_dir: Option<&'a Path> 
   original memory. String literals like `"hello"` are `&str`.
 
 Both are UTF-8. Windows wants UTF-16, which is why there's a whole chapter on
-[strings](03-pointers-strings-structs.md).
+[strings](03-pointers-strings-structs.md) (see
+[UTF-8 and UTF-16, from the start](03-pointers-strings-structs.md#utf-8-and-utf-16-from-the-start)).
 
 ## Collections
 

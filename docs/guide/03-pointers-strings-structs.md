@@ -104,10 +104,72 @@ first character; the string goes on until a character with the value **0**:
 There's no length stored anywhere. Functions find the end by looking for the 0. Forget the 0
 and they keep reading whatever memory comes next.
 
+### UTF-8 and UTF-16, from the start
+
+Computers only store numbers, so text is stored in two steps:
+
+1. **Every character gets a number**, called its *code point*. `A` is 65, `é` is 233, `€` is
+   8364, `😀` is 128512. This list (Unicode) is the same everywhere. Try `ord('€')` in Python or
+   `"€".codePointAt(0)` in Java.
+2. **An *encoding* turns those numbers into bytes.** UTF-8 and UTF-16 are two different rules for
+   writing down *the same numbers*.
+
+Think of it like writing 255 in decimal or as `FF` in hex: same value, different spelling.
+Nothing about the text changes, only how it's laid out in memory.
+
+```
+'€'  ──►  code point 8364 (hex 20AC)  ──►  UTF-8:  E2 82 AC     (3 bytes)
+                                      └─►  UTF-16: AC 20        (2 bytes)
+```
+
+The same four characters in both encodings (UTF-16 shown the way Windows stores it in memory,
+low byte first):
+
+| Character | Code point | UTF-8 bytes | UTF-16 bytes |
+|---|---|---|---|
+| `A` | 65 | `41` | `41 00` |
+| `é` | 233 | `C3 A9` | `E9 00` |
+| `€` | 8364 | `E2 82 AC` | `AC 20` |
+| `😀` | 128512 | `F0 9F 98 80` | `3D D8 00 DE` |
+
+- **UTF-8** uses 1 to 4 bytes per character. Plain English is 1 byte each, exactly like old ASCII,
+  which is a big reason the web and Linux use it.
+- **UTF-16** uses 2 bytes per character, or 4 for emoji and other rare characters. Those 4 bytes
+  are two 16-bit halves called a *surrogate pair*.
+
+**You've used UTF-16 already: it's Java.** A Java `char` is one 16-bit UTF-16 unit. That's why
+`"😀".length()` is 2 in Java: the emoji is a surrogate pair, so it takes two `char`s. Python hides
+all this until you call `.encode()` or `.decode()`. Rust's `String` is UTF-8, and its `len()`
+counts bytes, so `"€".len()` is 3.
+
+**Why does Windows use UTF-16?** Windows NT was designed around 1990, when people believed 65,536
+characters (16 bits) would be enough for every language, so "one character = 2 bytes" looked
+simple and future-proof. UTF-8 later won on the web, but by then Windows' APIs were set in stone.
+That's why Windows functions ending in `W`, like `GetComputerNameW`, take "wide" (16-bit)
+strings.
+
+What this means when reading DeskInfo's code:
+
+- Every string crossing the border between Rust and Windows is converted, using the helpers in
+  the table below.
+- A wide string ends with a **16-bit** zero, which is two 0 bytes.
+- `"A"` in UTF-16 is the bytes `41 00`. Code that treats wide text as a plain C `char*` string
+  sees that `00`, thinks the string has ended, and reads just "A". That's a classic bug.
+- The registry hands back raw bytes, so `bytes_to_utf16` in [`win.rs`](../../engine/src/win.rs)
+  first pairs them up into 16-bit units.
+- `string_from_utf16` uses Rust's `String::from_utf16_lossy`, which turns broken text into `�`
+  instead of crashing.
+
+**Try it** with your own name:
+
+```python
+for enc in ("utf-8", "utf-16-le"):
+    print(enc, "Zoë".encode(enc).hex(" "))
+```
+
 ### Windows uses UTF-16 ("wide" strings)
 
-Windows stores text as UTF-16: two bytes per character for normal text (like Java's `char`).
-Rust's `String` is UTF-8. So every string crossing the border is converted:
+So every string crossing the border is converted:
 
 | Direction | Helper (in [`win.rs`](../../engine/src/win.rs)) | What it does |
 |---|---|---|

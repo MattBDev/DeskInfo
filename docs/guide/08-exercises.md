@@ -56,7 +56,7 @@ Show the battery level, like "87 % (charging)", or nothing on a desktop PC.
 - Add a `"battery" => battery()` arm to `value` in
   [`sysinfo/system.rs`](../../engine/src/sysinfo/system.rs).
 - Windows' `GetSystemPowerStatus` fills in a `SYSTEM_POWER_STATUS` struct (an out parameter,
-  see [chapter 3](03-pointers-strings-structs.md#out-parameters-here-s-a-struct-fill-it-in)).
+  see [chapter 3](03-pointers-strings-structs.md#out-parameters-heres-a-struct-fill-it-in)).
   `BatteryLifePercent` is 0-100, or 255 for "unknown". `BatteryFlag` 128 means "no battery".
 - The function lives in `windows::Win32::System::Power`, so add `"Win32_System_Power"` to the
   `windows` features in `engine/Cargo.toml`.
