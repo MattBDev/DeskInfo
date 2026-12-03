@@ -15,7 +15,9 @@ use crate::{engine, export, install, launch, sysinfo, watch};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE};
+use windows::Win32::System::Console::{
+    ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+};
 
 const HELP: &str = r#"DeskInfo - system information on your wallpaper, done right for multi-monitor.
 
@@ -118,7 +120,11 @@ pub fn run(invocation: Invocation) -> i32 {
 
 /// The commands that render or export. They need the config loaded first; when no `--config` was
 /// given, a default `config.json` is created so the user has something to edit.
-fn run_with_config(command: Command, config_path: &Path, config_given: bool) -> Result<i32, String> {
+fn run_with_config(
+    command: Command,
+    config_path: &Path,
+    config_given: bool,
+) -> Result<i32, String> {
     let cfg = if config_given {
         load_config(config_path)
     } else {
@@ -148,7 +154,9 @@ fn run_with_config(command: Command, config_path: &Path, config_given: bool) -> 
             }
         }
         Command::Watch => return Ok(watch::run(config_path.to_path_buf())),
-        Command::Render { recapture } => render_and_export(&cfg, recapture).map_err(|e| e.to_string())?,
+        Command::Render { recapture } => {
+            render_and_export(&cfg, recapture).map_err(|e| e.to_string())?
+        }
         // The other commands were handled in `run` before we got here.
         _ => {}
     }
@@ -225,7 +233,10 @@ pub fn load_config(path: &Path) -> Config {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 return Config::from_json(&text).unwrap_or_else(|e| {
-                    log(&format!("Config error in {} (using defaults): {e}", path.display()));
+                    log(&format!(
+                        "Config error in {} (using defaults): {e}",
+                        path.display()
+                    ));
                     Config::default()
                 });
             }

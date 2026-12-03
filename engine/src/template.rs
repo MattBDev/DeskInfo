@@ -41,11 +41,17 @@ fn parse(template: &str) -> Vec<Piece<'_>> {
             b'{' => {
                 // Token name: letters/digits/_ then optionally ":" and anything up to the next "}".
                 let rest = &template[i + 1..];
-                let name_len = rest.bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'_').count();
+                let name_len = rest
+                    .bytes()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                    .count();
                 let end = if name_len > 0 && rest.as_bytes().get(name_len) == Some(&b'}') {
                     Some(name_len)
                 } else if name_len > 0 && rest.as_bytes().get(name_len) == Some(&b':') {
-                    rest[name_len + 1..].find('}').filter(|p| *p > 0).map(|p| name_len + 1 + p)
+                    rest[name_len + 1..]
+                        .find('}')
+                        .filter(|p| *p > 0)
+                        .map(|p| name_len + 1 + p)
                 } else {
                     None
                 };
@@ -75,7 +81,13 @@ fn parse(template: &str) -> Vec<Piece<'_>> {
 pub fn tokens(template: &str) -> Vec<String> {
     parse(template)
         .into_iter()
-        .filter_map(|p| if let Piece::Token(t) = p { Some(t.to_string()) } else { None })
+        .filter_map(|p| {
+            if let Piece::Token(t) = p {
+                Some(t.to_string())
+            } else {
+                None
+            }
+        })
         .collect()
 }
 
@@ -140,7 +152,10 @@ pub fn limit_values(v: &str, max: u32) -> String {
     if max == 0 {
         return v.to_string();
     }
-    v.split('\n').take(max as usize).collect::<Vec<_>>().join("\n")
+    v.split('\n')
+        .take(max as usize)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -195,15 +210,30 @@ mod tests {
     #[test]
     fn custom_tokens_keep_their_argument() {
         let mut s = src();
-        let r = expand(r"{wmiq:root\cimv2|SELECT Name FROM Win32_Process WHERE Name='x'}", &mut s);
-        assert_eq!(r, r"<wmiq:root\cimv2|SELECT Name FROM Win32_Process WHERE Name='x'>");
-        assert_eq!(expand(r"{reg:HKLM\SOFTWARE\X\Y}", &mut src()), r"<reg:HKLM\SOFTWARE\X\Y>");
+        let r = expand(
+            r"{wmiq:root\cimv2|SELECT Name FROM Win32_Process WHERE Name='x'}",
+            &mut s,
+        );
+        assert_eq!(
+            r,
+            r"<wmiq:root\cimv2|SELECT Name FROM Win32_Process WHERE Name='x'>"
+        );
+        assert_eq!(
+            expand(r"{reg:HKLM\SOFTWARE\X\Y}", &mut src()),
+            r"<reg:HKLM\SOFTWARE\X\Y>"
+        );
     }
 
     #[test]
     fn braces_and_malformed() {
-        assert_eq!(expand("{{literal}} {ComputerName}", &mut src()), "{literal} PC1");
-        assert_eq!(expand("a { b } {} {:x} {Computer", &mut src()), "a { b } {} {:x} {Computer");
+        assert_eq!(
+            expand("{{literal}} {ComputerName}", &mut src()),
+            "{literal} PC1"
+        );
+        assert_eq!(
+            expand("a { b } {} {:x} {Computer", &mut src()),
+            "a { b } {} {:x} {Computer"
+        );
     }
 
     #[test]
@@ -216,11 +246,17 @@ mod tests {
 
     #[test]
     fn unc_is_not_stripped() {
-        assert_eq!(expand(r"\\server\share {ComputerName}", &mut src()), r"\\server\share PC1");
+        assert_eq!(
+            expand(r"\\server\share {ComputerName}", &mut src()),
+            r"\\server\share PC1"
+        );
     }
 
     #[test]
     fn token_list() {
-        assert_eq!(tokens("{A} x {env:PATH} {{B}}"), vec!["A".to_string(), "env:PATH".to_string()]);
+        assert_eq!(
+            tokens("{A} x {env:PATH} {{B}}"),
+            vec!["A".to_string(), "env:PATH".to_string()]
+        );
     }
 }

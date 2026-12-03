@@ -19,7 +19,9 @@ use windows::Win32::NetworkManagement::IpHelper::{CancelIPChangeNotify, NotifyAd
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::IO::OVERLAPPED;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
+use windows::Win32::System::RemoteDesktop::{
+    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
+};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -77,13 +79,19 @@ pub fn trace(step: &str) {
     if std::env::var_os("DESKINFO_TRACE").is_none() {
         return;
     }
-    use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+    use windows::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
     unsafe {
         let mut pmc = PROCESS_MEMORY_COUNTERS_EX {
             cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
             ..Default::default()
         };
-        let _ = K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc as *mut _ as *mut PROCESS_MEMORY_COUNTERS, pmc.cb);
+        let _ = K32GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            &mut pmc as *mut _ as *mut PROCESS_MEMORY_COUNTERS,
+            pmc.cb,
+        );
         let com = GetModuleHandleW(w!("combase.dll")).is_ok();
         log(&format!(
             "trace {step}: private {} KB, combase {}",
@@ -157,7 +165,12 @@ pub fn run(cfg_path: PathBuf) -> i32 {
             tray_add(hwnd);
         }
         if cfg.refresh_minutes > 0 {
-            SetTimer(Some(hwnd), TIMER_REFRESH, cfg.refresh_minutes.saturating_mul(60_000), None);
+            SetTimer(
+                Some(hwnd),
+                TIMER_REFRESH,
+                cfg.refresh_minutes.saturating_mul(60_000),
+                None,
+            );
         }
 
         // IP address changes, via an overlapped NotifyAddrChange on an event we can wait on.
@@ -171,7 +184,10 @@ pub fn run(cfg_path: PathBuf) -> i32 {
         trace("addrchange");
 
         // Config file saves: watch the folder, then compare the file's timestamp.
-        let cfg_dir = cfg_path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        let cfg_dir = cfg_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_default();
         let _ = std::fs::create_dir_all(&cfg_dir);
         let dir_change = FindFirstChangeNotificationW(
             &to_hstring(&cfg_dir.to_string_lossy()),
@@ -255,7 +271,12 @@ fn busy() -> bool {
 fn spawn_self(args: &[&str]) -> Option<std::process::Child> {
     let cfg_path = with(|w| w.cfg_path.clone())?;
     let exe = std::env::current_exe().ok()?;
-    match std::process::Command::new(exe).args(args).arg("--config").arg(&cfg_path).spawn() {
+    match std::process::Command::new(exe)
+        .args(args)
+        .arg("--config")
+        .arg(&cfg_path)
+        .spawn()
+    {
         Ok(c) => Some(c),
         Err(e) => {
             log(&format!("Couldn't start a redraw: {e}"));
@@ -298,7 +319,11 @@ pub fn redraw(cfg: &crate::config::Config, reason: u32) {
         (R_CONFIG, "config"),
         (R_MANUAL, "manual"),
     ];
-    let why: Vec<&str> = names.iter().filter(|(b, _)| reason & b != 0).map(|(_, n)| *n).collect();
+    let why: Vec<&str> = names
+        .iter()
+        .filter(|(b, _)| reason & b != 0)
+        .map(|(_, n)| *n)
+        .collect();
     log(&format!("Redraw: {}", why.join(", ")));
     if let Err(e) = crate::commands::render_and_export(cfg, false) {
         log(&format!("Render failed: {e}"));
@@ -356,7 +381,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             WM_COMMAND => menu_command(hwnd, wp.0 & 0xFFFF),
             _ => {
-                if msg != 0 && Some(msg) == with(|w| w.taskbar_created) && with(|w| w.tray).unwrap_or(false) {
+                if msg != 0
+                    && Some(msg) == with(|w| w.taskbar_created)
+                    && with(|w| w.tray).unwrap_or(false)
+                {
                     tray_add(hwnd); // Explorer restarted
                 }
                 return DefWindowProcW(hwnd, msg, wp, lp);
@@ -380,7 +408,12 @@ fn apply_config_change(hwnd: HWND) {
     unsafe {
         let _ = KillTimer(Some(hwnd), TIMER_REFRESH);
         if cfg.refresh_minutes > 0 {
-            SetTimer(Some(hwnd), TIMER_REFRESH, cfg.refresh_minutes.saturating_mul(60_000), None);
+            SetTimer(
+                Some(hwnd),
+                TIMER_REFRESH,
+                cfg.refresh_minutes.saturating_mul(60_000),
+                None,
+            );
         }
     }
 }
@@ -392,7 +425,14 @@ fn tip_text() -> String {
     let mut si = crate::sysinfo::SysInfo::new(true);
     let name = si.get("ComputerName").unwrap_or_default();
     let ip = si.get("IPv4").unwrap_or_default();
-    let ip = ip.lines().next().unwrap_or("").split(" (").next().unwrap_or("").to_string();
+    let ip = ip
+        .lines()
+        .next()
+        .unwrap_or("")
+        .split(" (")
+        .next()
+        .unwrap_or("")
+        .to_string();
     if ip.is_empty() {
         format!("DeskInfo – {name}")
     } else {
@@ -412,9 +452,12 @@ fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None).map(|m| m.into()).unwrap_or_default();
         // Icon resource 1 if the exe has one, otherwise the standard "information" icon.
-        d.hIcon = LoadIconW(Some(hinst), PCWSTR(std::ptr::without_provenance(1)) /* MAKEINTRESOURCE(1) */)
-            .or_else(|_| LoadIconW(None, IDI_INFORMATION))
-            .unwrap_or_default();
+        d.hIcon = LoadIconW(
+            Some(hinst),
+            PCWSTR(std::ptr::without_provenance(1)), /* MAKEINTRESOURCE(1) */
+        )
+        .or_else(|_| LoadIconW(None, IDI_INFORMATION))
+        .unwrap_or_default();
     }
     let tip: Vec<u16> = tip_text().encode_utf16().take(127).collect();
     d.szTip[..tip.len()].copy_from_slice(&tip);
@@ -456,12 +499,25 @@ fn show_menu(hwnd: HWND) {
         let _ = AppendMenuW(m, MF_STRING, ID_SETTINGS, w!("Settings…"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(m, MF_STRING, ID_EXIT, w!("Stop watching"));
-        let _ = AppendMenuW(m, MF_STRING, ID_RESTORE_EXIT, w!("Restore wallpaper and stop"));
+        let _ = AppendMenuW(
+            m,
+            MF_STRING,
+            ID_RESTORE_EXIT,
+            w!("Restore wallpaper and stop"),
+        );
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         // Required so the menu closes when the user clicks elsewhere.
         let _ = SetForegroundWindow(hwnd);
-        let _ = TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, None, hwnd, None);
+        let _ = TrackPopupMenu(
+            m,
+            TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+            pt.x,
+            pt.y,
+            None,
+            hwnd,
+            None,
+        );
         let _ = DestroyMenu(m);
     }
 }
@@ -473,7 +529,9 @@ fn menu_command(hwnd: HWND, id: usize) {
             let _ = spawn_self(&["--info"]);
         }
         ID_REFRESH => raise(hwnd, R_MANUAL),
-        ID_SETTINGS => crate::launch::open_settings(&with(|w| w.cfg_path.clone()).unwrap_or_else(Paths::default_config)),
+        ID_SETTINGS => crate::launch::open_settings(
+            &with(|w| w.cfg_path.clone()).unwrap_or_else(Paths::default_config),
+        ),
         ID_EXIT => {
             with(|w| w.quit = true);
         }

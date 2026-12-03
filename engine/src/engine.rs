@@ -29,12 +29,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{COLORREF, RECT};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
+};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{
-    DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FILL, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE, DesktopWallpaper,
-    IDesktopWallpaper,
+    DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER, DWPOS_FILL, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH,
+    DWPOS_TILE, DesktopWallpaper, IDesktopWallpaper,
 };
 use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows_core::Result;
@@ -76,7 +78,9 @@ pub struct Original {
 impl Original {
     /// The text in `path`, but only if it names a file that exists.
     fn existing(path: &Option<String>) -> Option<String> {
-        path.as_ref().filter(|p| !p.is_empty() && Path::new(p).exists()).cloned()
+        path.as_ref()
+            .filter(|p| !p.is_empty() && Path::new(p).exists())
+            .cloned()
     }
 
     /// Which file to put back when restoring: the user's real file if it's still there.
@@ -125,9 +129,11 @@ impl State {
 
     /// The saved original for exactly this monitor, if we've seen it before.
     fn known(&self, monitor_id: &str) -> Option<&Original> {
-        self.monitors
-            .iter()
-            .find(|m| m.monitor_id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(monitor_id)))
+        self.monitors.iter().find(|m| {
+            m.monitor_id
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(monitor_id))
+        })
     }
 
     /// The original to use for this monitor: its own, or else the most recent one.
@@ -138,8 +144,11 @@ impl State {
     /// Forgets what we knew about one monitor.
     fn forget(&mut self, monitor_id: &str) {
         // `retain` keeps the items for which the test is true, like Java's `removeIf` reversed.
-        self.monitors
-            .retain(|m| !m.monitor_id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(monitor_id)));
+        self.monitors.retain(|m| {
+            !m.monitor_id
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(monitor_id))
+        });
     }
 }
 
@@ -259,7 +268,11 @@ pub fn synthetic_monitor(width: u32, height: u32, dpi: u32) -> Monitor {
 }
 
 /// Step 1: which monitors to draw. `None` means "there's nothing to draw on".
-fn choose_monitors(wallpaper: Option<&IDesktopWallpaper>, options: &Options, preview: bool) -> Option<Vec<Monitor>> {
+fn choose_monitors(
+    wallpaper: Option<&IDesktopWallpaper>,
+    options: &Options,
+    preview: bool,
+) -> Option<Vec<Monitor>> {
     let mut list = match options.synthetic.filter(|_| preview) {
         Some((width, height, dpi)) => vec![synthetic_monitor(width, height, dpi)],
         None => wallpaper.map(monitors).unwrap_or_default(),
@@ -331,10 +344,20 @@ pub fn has_foreign_wallpaper() -> bool {
 
 /// Step 2: for each monitor, if the user has a wallpaper there that we haven't seen yet,
 /// remember it in `state`. With `recapture`, anything that isn't ours counts as new.
-fn remember_originals(gfx: &Gfx, wallpaper: &IDesktopWallpaper, monitors: &[Monitor], state: &mut State, recapture: bool) {
+fn remember_originals(
+    gfx: &Gfx,
+    wallpaper: &IDesktopWallpaper,
+    monitors: &[Monitor],
+    state: &mut State,
+    recapture: bool,
+) {
     // SAFETY: plain COM calls that return numbers.
-    let position = unsafe { wallpaper.GetPosition() }.map(|p| p.0).unwrap_or(DWPOS_FILL.0);
-    let color = unsafe { wallpaper.GetBackgroundColor() }.map(|c| c.0).unwrap_or(0);
+    let position = unsafe { wallpaper.GetPosition() }
+        .map(|p| p.0)
+        .unwrap_or(DWPOS_FILL.0);
+    let color = unsafe { wallpaper.GetBackgroundColor() }
+        .map(|c| c.0)
+        .unwrap_or(0);
 
     for monitor in monitors {
         let current = current_wallpaper(wallpaper, &monitor.id);
@@ -381,12 +404,18 @@ fn remember_originals(gfx: &Gfx, wallpaper: &IDesktopWallpaper, monitors: &[Moni
 
 /// For a preview before DeskInfo has ever run: draw on whatever wallpaper is showing now,
 /// without saving anything.
-fn peek_at_current_wallpapers(wallpaper: &IDesktopWallpaper, monitors: &[Monitor], state: &mut State) {
+fn peek_at_current_wallpapers(
+    wallpaper: &IDesktopWallpaper,
+    monitors: &[Monitor],
+    state: &mut State,
+) {
     for monitor in monitors {
         let current = current_wallpaper(wallpaper, &monitor.id);
         if !current.is_empty() && !is_ours(&current) {
             // SAFETY: a plain COM call that returns a number.
-            let position = unsafe { wallpaper.GetPosition() }.map(|p| p.0).unwrap_or(DWPOS_FILL.0);
+            let position = unsafe { wallpaper.GetPosition() }
+                .map(|p| p.0)
+                .unwrap_or(DWPOS_FILL.0);
             state.monitors.push(Original {
                 monitor_id: Some(monitor.id.clone()),
                 path: Some(current),
@@ -518,8 +547,12 @@ pub fn apply(cfg: &Config, options: &Options) -> Result<Outcome> {
     // Step 2. A preview only reads; it never changes what we remember.
     let mut state = State::load();
     match &wallpaper {
-        Some(wallpaper) if !preview => remember_originals(&gfx, wallpaper, &monitors, &mut state, options.recapture),
-        Some(wallpaper) if state.default.is_none() => peek_at_current_wallpapers(wallpaper, &monitors, &mut state),
+        Some(wallpaper) if !preview => {
+            remember_originals(&gfx, wallpaper, &monitors, &mut state, options.recapture)
+        }
+        Some(wallpaper) if state.default.is_none() => {
+            peek_at_current_wallpapers(wallpaper, &monitors, &mut state)
+        }
         _ => {}
     }
 
@@ -528,7 +561,10 @@ pub fn apply(cfg: &Config, options: &Options) -> Result<Outcome> {
     let info = crate::render::build_info(cfg, &mut source);
 
     // Step 4: draw each monitor at its exact size.
-    let out_dir = options.preview_dir.map(Path::to_path_buf).unwrap_or_else(Paths::rendered);
+    let out_dir = options
+        .preview_dir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(Paths::rendered);
     let _ = std::fs::create_dir_all(&out_dir);
     let desktop = desktop_bounds(&monitors);
     let stamp = timestamp();
@@ -574,10 +610,17 @@ pub fn apply(cfg: &Config, options: &Options) -> Result<Outcome> {
     // wallpaper object: it can't be `None` here.
     set_wallpapers(&wallpaper.unwrap(), &results);
     clean_up_old_images(&results);
-    state.rendered = results.iter().map(|r| r.file.to_string_lossy().into_owned()).collect();
+    state.rendered = results
+        .iter()
+        .map(|r| r.file.to_string_lossy().into_owned())
+        .collect();
     clean_up_old_copies(&state);
     state.save();
-    log(&format!("Rendered {} monitor(s): {}", results.len(), describe(&results)));
+    log(&format!(
+        "Rendered {} monitor(s): {}",
+        results.len(),
+        describe(&results)
+    ));
 
     Ok(Outcome {
         files: results.into_iter().map(|r| r.file).collect(),
@@ -606,20 +649,32 @@ fn timestamp() -> String {
 
 /// Step 4a: what goes behind the text on this monitor. Returns (picture file, how to fit it,
 /// colour). The colour shows wherever the picture doesn't cover.
-fn choose_backdrop(cfg: &Config, original: Option<&Original>) -> (Option<String>, Fit, (u8, u8, u8, u8)) {
+fn choose_backdrop(
+    cfg: &Config,
+    original: Option<&Original>,
+) -> (Option<String>, Fit, (u8, u8, u8, u8)) {
     let chosen_color = config::parse_color(&cfg.background.color, DEFAULT_BACKGROUND);
     match cfg.background.mode.to_ascii_lowercase().as_str() {
         // A plain colour.
         "color" | "colour" => (None, Fit::Fill, chosen_color),
         // A picture chosen in the settings.
         "image" => {
-            let path = Some(win::expand_env(&cfg.background.image)).filter(|p| Path::new(p).exists());
-            (path, config::parse_fit(&cfg.background.image_position), chosen_color)
+            let path =
+                Some(win::expand_env(&cfg.background.image)).filter(|p| Path::new(p).exists());
+            (
+                path,
+                config::parse_fit(&cfg.background.image_position),
+                chosen_color,
+            )
         }
         // The default: draw on the user's own wallpaper.
         _ => match original {
             Some(o) if o.solid_color => (None, Fit::Fill, unpack_colorref(o.background_color)),
-            Some(o) => (o.render_path(), fit_from_position(o.position), unpack_colorref(o.background_color)),
+            Some(o) => (
+                o.render_path(),
+                fit_from_position(o.position),
+                unpack_colorref(o.background_color),
+            ),
             None => (None, Fit::Fill, chosen_color),
         },
     }
@@ -627,11 +682,19 @@ fn choose_backdrop(cfg: &Config, original: Option<&Original>) -> (Option<String>
 
 /// Loads a picture, or reuses it if another monitor already loaded the same file.
 /// A picture that fails to load is logged once and drawn as "no picture".
-fn load_image_once<'c>(gfx: &Gfx, cache: &'c mut HashMap<String, Option<Image>>, path: String) -> Option<&'c Image> {
+fn load_image_once<'c>(
+    gfx: &Gfx,
+    cache: &'c mut HashMap<String, Option<Image>>,
+    path: String,
+) -> Option<&'c Image> {
     // `entry(..).or_insert_with(..)` is like Java's `map.computeIfAbsent(key, k -> ...)`.
     cache
         .entry(path.clone())
-        .or_insert_with(|| gfx.load_image(&path).map_err(|e| log(&format!("Cannot load {path}: {e}"))).ok())
+        .or_insert_with(|| {
+            gfx.load_image(&path)
+                .map_err(|e| log(&format!("Cannot load {path}: {e}")))
+                .ok()
+        })
         .as_ref()
 }
 
@@ -669,7 +732,10 @@ fn set_wallpapers(wallpaper: &IDesktopWallpaper, results: &[Rendered]) {
         for r in results {
             let file = to_hstring(&r.file.to_string_lossy());
             if let Err(e) = wallpaper.SetWallpaper(&to_hstring(&r.monitor.id), &file) {
-                log(&format!("SetWallpaper failed for monitor {}: {e}", r.monitor.index));
+                log(&format!(
+                    "SetWallpaper failed for monitor {}: {e}",
+                    r.monitor.index
+                ));
             }
         }
     }
@@ -677,7 +743,10 @@ fn set_wallpapers(wallpaper: &IDesktopWallpaper, results: &[Rendered]) {
 
 /// Step 6: delete every file in the `rendered` folder except the ones we just set.
 fn clean_up_old_images(results: &[Rendered]) {
-    let keep: Vec<String> = results.iter().map(|r| r.file.to_string_lossy().to_lowercase()).collect();
+    let keep: Vec<String> = results
+        .iter()
+        .map(|r| r.file.to_string_lossy().to_lowercase())
+        .collect();
     delete_files_except(&Paths::rendered(), &keep);
 }
 
@@ -723,7 +792,11 @@ fn describe(results: &[Rendered]) -> String {
 /// Puts the user's original wallpapers back.
 pub fn restore() -> Result<()> {
     let state = State::load();
-    let Some(first) = state.default.clone().or_else(|| state.monitors.first().cloned()) else {
+    let Some(first) = state
+        .default
+        .clone()
+        .or_else(|| state.monitors.first().cloned())
+    else {
         log("Nothing to restore.");
         return Ok(());
     };
@@ -756,7 +829,12 @@ pub fn restore() -> Result<()> {
 /// second, red in the lowest. We shift each byte down and mask it off (`& 0xFF` keeps the lowest
 /// 8 bits) to get (alpha, red, green, blue).
 fn unpack_colorref(c: u32) -> (u8, u8, u8, u8) {
-    (255, (c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8)
+    (
+        255,
+        (c & 0xFF) as u8,
+        ((c >> 8) & 0xFF) as u8,
+        ((c >> 16) & 0xFF) as u8,
+    )
 }
 
 /// Turns Windows' wallpaper position number into our [`Fit`].

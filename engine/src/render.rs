@@ -105,22 +105,29 @@ impl Gfx {
     /// Decodes any format Windows has a codec for (JPEG, PNG, BMP, GIF, TIFF, HEIC/WebP/JXR with codecs).
     pub fn load_image(&self, path: &str) -> Result<Image> {
         unsafe {
-            let dec = self
-                .wic
-                .CreateDecoderFromFilename(&to_hstring(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+            let dec = self.wic.CreateDecoderFromFilename(
+                &to_hstring(path),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            )?;
             let frame = dec.GetFrame(0)?;
             let mut src: IWICBitmapSource = frame.cast()?;
 
             // EXIF orientation (photos from phones are often stored sideways).
             let orient = frame.GetMetadataQueryReader().ok().and_then(|q| {
                 let mut pv = PROPVARIANT::default();
-                let r = ["/app1/ifd/{ushort=274}", "/ifd/{ushort=274}"].iter().find_map(|name| {
-                    if q.GetMetadataByName(&to_hstring(name), &mut pv).is_ok() && pv.Anonymous.Anonymous.vt == VT_UI2 {
-                        Some(pv.Anonymous.Anonymous.Anonymous.uiVal)
-                    } else {
-                        None
-                    }
-                });
+                let r = ["/app1/ifd/{ushort=274}", "/ifd/{ushort=274}"]
+                    .iter()
+                    .find_map(|name| {
+                        if q.GetMetadataByName(&to_hstring(name), &mut pv).is_ok()
+                            && pv.Anonymous.Anonymous.vt == VT_UI2
+                        {
+                            Some(pv.Anonymous.Anonymous.Anonymous.uiVal)
+                        } else {
+                            None
+                        }
+                    });
                 let _ = PropVariantClear(&mut pv);
                 r
             });
@@ -146,7 +153,9 @@ impl Gfx {
                 WICBitmapPaletteTypeMedianCut,
             )?;
             // Decode once into memory so the file is released and repeated draws are cheap.
-            let bmp = self.wic.CreateBitmapFromSource(&conv, WICBitmapCacheOnLoad)?;
+            let bmp = self
+                .wic
+                .CreateBitmapFromSource(&conv, WICBitmapCacheOnLoad)?;
             let (mut w, mut hh) = (0, 0);
             bmp.GetSize(&mut w, &mut hh)?;
             Ok(Image {
@@ -197,8 +206,11 @@ impl Gfx {
     pub fn save_png(&self, bmp: &IWICBitmap, path: &str) -> Result<()> {
         unsafe {
             let stream = self.wic.CreateStream()?;
-            stream.InitializeFromFilename(&to_hstring(path), 0x4000_0000 /* GENERIC_WRITE */)?;
-            let enc = self.wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+            stream
+                .InitializeFromFilename(&to_hstring(path), 0x4000_0000 /* GENERIC_WRITE */)?;
+            let enc = self
+                .wic
+                .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
             enc.Initialize(&stream, WICBitmapEncoderNoCache)?;
             let mut frame = None;
             enc.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
@@ -212,7 +224,14 @@ impl Gfx {
             frame.SetPixelFormat(&mut fmt)?;
             if fmt == GUID_WICPixelFormat24bppBGR {
                 let conv = self.wic.CreateFormatConverter()?;
-                conv.Initialize(bmp, &fmt, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeMedianCut)?;
+                conv.Initialize(
+                    bmp,
+                    &fmt,
+                    WICBitmapDitherTypeNone,
+                    None,
+                    0.0,
+                    WICBitmapPaletteTypeMedianCut,
+                )?;
                 frame.WriteSource(&conv, std::ptr::null())?;
             } else {
                 frame.WriteSource(bmp, std::ptr::null())?;
@@ -225,11 +244,20 @@ impl Gfx {
 
     // ------------------------------------------------------------------ render
 
-    pub fn render(&self, cfg: &Config, info: Option<&InfoBlock>, t: &Target, bg: &Backdrop) -> Result<IWICBitmap> {
+    pub fn render(
+        &self,
+        cfg: &Config,
+        info: Option<&InfoBlock>,
+        t: &Target,
+        bg: &Backdrop,
+    ) -> Result<IWICBitmap> {
         unsafe {
-            let bmp = self
-                .wic
-                .CreateBitmap(t.width, t.height, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
+            let bmp = self.wic.CreateBitmap(
+                t.width,
+                t.height,
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapCacheOnLoad,
+            )?;
             let props = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT {
@@ -258,7 +286,13 @@ impl Gfx {
         }
     }
 
-    unsafe fn draw_image(&self, rt: &ID2D1RenderTarget, img: &Image, fit: Fit, t: &Target) -> Result<()> {
+    unsafe fn draw_image(
+        &self,
+        rt: &ID2D1RenderTarget,
+        img: &Image,
+        fit: Fit,
+        t: &Target,
+    ) -> Result<()> {
         unsafe {
             let screen = RectF::new(0.0, 0.0, t.width as f32, t.height as f32);
             if fit == Fit::Tile {
@@ -303,16 +337,28 @@ impl Gfx {
             clip.Initialize(&img.src, &src_rect)?;
             let out_w = (vx1 - vx0).round().max(1.0) as u32;
             let out_h = (vy1 - vy0).round().max(1.0) as u32;
-            let source: IWICBitmapSource = if out_w as i32 == src_rect.Width && out_h as i32 == src_rect.Height {
-                clip.cast()?
-            } else {
-                let sc = self.wic.CreateBitmapScaler()?;
-                sc.Initialize(&clip, out_w, out_h, WICBitmapInterpolationModeHighQualityCubic)?;
-                sc.cast()?
-            };
+            let source: IWICBitmapSource =
+                if out_w as i32 == src_rect.Width && out_h as i32 == src_rect.Height {
+                    clip.cast()?
+                } else {
+                    let sc = self.wic.CreateBitmapScaler()?;
+                    sc.Initialize(
+                        &clip,
+                        out_w,
+                        out_h,
+                        WICBitmapInterpolationModeHighQualityCubic,
+                    )?;
+                    sc.cast()?
+                };
             let b = rt.CreateBitmapFromWicBitmap(&source, None)?;
             let d = RectF::new(vx0.round(), vy0.round(), out_w as f32, out_h as f32);
-            rt.DrawBitmap(&b, Some(&rect(d)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+            rt.DrawBitmap(
+                &b,
+                Some(&rect(d)),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            );
             Ok(())
         }
     }
@@ -359,7 +405,13 @@ impl Gfx {
     }
 
     /// A single-line layout trimmed with "…" at `max_w`; returns it with its measured size.
-    fn text(&self, s: &str, f: &IDWriteTextFormat, max_w: f32, underline: bool) -> Result<(IDWriteTextLayout, f32, f32)> {
+    fn text(
+        &self,
+        s: &str,
+        f: &IDWriteTextFormat,
+        max_w: f32,
+        underline: bool,
+    ) -> Result<(IDWriteTextLayout, f32, f32)> {
         unsafe {
             let w = wide(s);
             let lay = self.dw.CreateTextLayout(&w, f, max_w.max(1.0), 10_000.0)?;
@@ -385,7 +437,13 @@ impl Gfx {
         }
     }
 
-    unsafe fn draw_info(&self, rt: &ID2D1RenderTarget, cfg: &Config, info: &InfoBlock, t: &Target) -> Result<()> {
+    unsafe fn draw_info(
+        &self,
+        rt: &ID2D1RenderTarget,
+        cfg: &Config,
+        info: &InfoBlock,
+        t: &Target,
+    ) -> Result<()> {
         unsafe {
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let scale = t.dpi as f32 / 96.0;
@@ -464,7 +522,12 @@ impl Gfx {
                 let italic = s.italic.unwrap_or(false);
                 let p = Prepared {
                     label_fmt: self.format(&family, size, false, italic)?,
-                    value_fmt: self.format(&family, size, s.bold.unwrap_or(cfg.value_bold), italic)?,
+                    value_fmt: self.format(
+                        &family,
+                        size,
+                        s.bold.unwrap_or(cfg.value_bold),
+                        italic,
+                    )?,
                     underline: s.underline.unwrap_or(false),
                     label_color: s
                         .label_color
@@ -476,7 +539,11 @@ impl Gfx {
                         .as_deref()
                         .map(|c| config::parse_color(c, value_default))
                         .unwrap_or(value_default),
-                    align: s.align.as_deref().map(config::parse_align).unwrap_or(HAlign::Left),
+                    align: s
+                        .align
+                        .as_deref()
+                        .map(config::parse_align)
+                        .unwrap_or(HAlign::Left),
                 };
                 if r.kind == RowKind::Line && p.align == HAlign::Left && !r.label.is_empty() {
                     let (_, w, _) = self.text(&r.label, &p.label_fmt, max_w, false)?;
@@ -502,7 +569,8 @@ impl Gfx {
                         let label = if r.label.is_empty() {
                             None
                         } else {
-                            let (lay, w, _) = self.text(&r.label, &p.label_fmt, label_col.max(1.0), false)?;
+                            let (lay, w, _) =
+                                self.text(&r.label, &p.label_fmt, label_col.max(1.0), false)?;
                             Some(Item {
                                 lay,
                                 w,
@@ -512,7 +580,8 @@ impl Gfx {
                         let mut values = Vec::new();
                         let mut hsum = 0.0;
                         for v in r.value.split('\n') {
-                            let (lay, w, hh) = self.text(v, &p.value_fmt, value_max, p.underline)?;
+                            let (lay, w, hh) =
+                                self.text(v, &p.value_fmt, value_max, p.underline)?;
                             hsum += hh + line_gap;
                             values.push(Item {
                                 lay,
@@ -520,14 +589,19 @@ impl Gfx {
                                 color: p.value_color,
                             });
                         }
-                        blocks.push(Block::Cols { label, values, h: hsum });
+                        blocks.push(Block::Cols {
+                            label,
+                            values,
+                            h: hsum,
+                        });
                     }
                     RowKind::Line => {
                         let mut lines = Vec::new();
                         let mut hsum = 0.0;
                         for (i, v) in r.value.split('\n').enumerate() {
                             let label = if i == 0 && !r.label.is_empty() {
-                                let (lay, w, _) = self.text(&r.label, &p.label_fmt, max_w * 0.5, false)?;
+                                let (lay, w, _) =
+                                    self.text(&r.label, &p.label_fmt, max_w * 0.5, false)?;
                                 Some(Item {
                                     lay,
                                     w,
@@ -537,7 +611,8 @@ impl Gfx {
                                 None
                             };
                             let lw = label.as_ref().map(|l| l.w + gap * 0.5).unwrap_or(0.0);
-                            let (lay, w, hh) = self.text(v, &p.value_fmt, (max_w - lw).max(20.0), p.underline)?;
+                            let (lay, w, hh) =
+                                self.text(v, &p.value_fmt, (max_w - lw).max(20.0), p.underline)?;
                             hsum += hh + line_gap;
                             lines.push((
                                 label,
@@ -573,13 +648,18 @@ impl Gfx {
                     }
                     Block::Cols { label, values, h } => {
                         let vw = values.iter().map(|v| v.w).fold(0.0, f32::max);
-                        let lw = if label.is_some() || label_col > 0.0 { label_col + gap } else { 0.0 };
+                        let lw = if label.is_some() || label_col > 0.0 {
+                            label_col + gap
+                        } else {
+                            0.0
+                        };
                         content_w = content_w.max(lw + vw);
                         content_h += h;
                     }
                     Block::Aligned { lines, h, .. } => {
                         for (l, v) in lines {
-                            content_w = content_w.max(l.as_ref().map(|l| l.w + gap * 0.5).unwrap_or(0.0) + v.w);
+                            content_w = content_w
+                                .max(l.as_ref().map(|l| l.w + gap * 0.5).unwrap_or(0.0) + v.w);
                         }
                         content_h += h;
                     }
@@ -592,7 +672,14 @@ impl Gfx {
             content_w = content_w.min(max_w);
 
             let (ha, va) = config::parse_position(&cfg.position);
-            let panel = layout::place_panel(t.work, margin, content_w + 2.0 * pad, content_h + 2.0 * pad, ha, va);
+            let panel = layout::place_panel(
+                t.work,
+                margin,
+                content_w + 2.0 * pad,
+                content_h + 2.0 * pad,
+                ha,
+                va,
+            );
 
             // ---- draw
             let panel_color = config::parse_color(&cfg.panel_color, (0, 0, 0, 0));
@@ -613,10 +700,23 @@ impl Gfx {
             let off = scale.max(1.0);
             let draw = |it: &Item, x: f32, y: f32| -> Result<()> {
                 if cfg.text_shadow {
-                    rt.DrawTextLayout(Vector2 { X: x + off, Y: y + off }, &it.lay, &shadow, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    rt.DrawTextLayout(
+                        Vector2 {
+                            X: x + off,
+                            Y: y + off,
+                        },
+                        &it.lay,
+                        &shadow,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
                 }
                 let b = rt.CreateSolidColorBrush(&color(it.color), None)?;
-                rt.DrawTextLayout(Vector2 { X: x, Y: y }, &it.lay, &b, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                rt.DrawTextLayout(
+                    Vector2 { X: x, Y: y },
+                    &it.lay,
+                    &b,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
                 Ok(())
             };
             let cx = panel.x + pad;
@@ -633,7 +733,11 @@ impl Gfx {
                         if let Some(l) = label {
                             draw(l, cx, y)?;
                         }
-                        let vx = if label_col > 0.0 { cx + label_col + gap } else { cx };
+                        let vx = if label_col > 0.0 {
+                            cx + label_col + gap
+                        } else {
+                            cx
+                        };
                         let mut yy = y;
                         for v in values {
                             draw(v, vx, yy)?;

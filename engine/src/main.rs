@@ -40,13 +40,17 @@ mod win;
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("DeskInfo runs on Windows only. (On other platforms only the unit tests are useful: cargo test)");
+    eprintln!(
+        "DeskInfo runs on Windows only. (On other platforms only the unit tests are useful: cargo test)"
+    );
 }
 
 #[cfg(windows)]
 fn main() {
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-    use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+    use windows::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    };
 
     watch::trace("main");
     let args: Vec<String> = std::env::args().skip(1).collect(); // skip the program's own name

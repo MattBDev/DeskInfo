@@ -18,7 +18,13 @@ use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, Message
 /// won't start, so the caller can fall back to something simpler.
 fn start_settings_app(extra_args: &[&str], config: &Path) -> bool {
     let app = Paths::settings_app();
-    app.exists() && Command::new(&app).args(extra_args).arg("--config").arg(config).spawn().is_ok()
+    app.exists()
+        && Command::new(&app)
+            .args(extra_args)
+            .arg("--config")
+            .arg(config)
+            .spawn()
+            .is_ok()
 }
 
 /// BgInfo's popup with the current values. Uses the settings app's info window when it's there;
@@ -31,11 +37,20 @@ pub fn show_info_window(config: &Path) {
     let mut text = String::new();
     for row in info.rows.iter().filter(|r| r.kind == RowKind::Line) {
         // Values with several lines (like two IP addresses) are indented under their label.
-        text.push_str(&format!("{}:\t{}\n", row.label, row.value.replace('\n', "\n\t")));
+        text.push_str(&format!(
+            "{}:\t{}\n",
+            row.label,
+            row.value.replace('\n', "\n\t")
+        ));
     }
     // SAFETY: a standard blocking dialog; both strings live until it returns.
     unsafe {
-        MessageBoxW(None, &to_hstring(&text), &to_hstring(&info.title), MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(
+            None,
+            &to_hstring(&text),
+            &to_hstring(&info.title),
+            MB_OK | MB_ICONINFORMATION,
+        );
     }
 }
 

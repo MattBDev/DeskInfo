@@ -79,8 +79,15 @@ pub fn write(cfg: &Export, path: &Path, r: &Record) -> std::io::Result<()> {
         s.push('\n');
         s
     } else {
-        let new_file = !append || std::fs::metadata(path).map(|m| m.len() == 0).unwrap_or(true);
-        if new_file { csv_header(r) + &csv_row(r) } else { csv_row(r) }
+        let new_file = !append
+            || std::fs::metadata(path)
+                .map(|m| m.len() == 0)
+                .unwrap_or(true);
+        if new_file {
+            csv_header(r) + &csv_row(r)
+        } else {
+            csv_row(r)
+        }
     };
 
     let mut last = None;
@@ -131,7 +138,10 @@ mod tests {
         ];
         let r = rec(&f);
         assert_eq!(csv_header(&r), "Timestamp,ComputerName,IP,OS\r\n");
-        assert_eq!(csv_row(&r), "2026-12-03 10:00,PC1,10.0.0.1; 10.0.0.2,\"Windows 11, Pro\"\r\n");
+        assert_eq!(
+            csv_row(&r),
+            "2026-12-03 10:00,PC1,10.0.0.1; 10.0.0.2,\"Windows 11, Pro\"\r\n"
+        );
         let j = json_object(&r);
         assert_eq!(j["fields"]["IP"], "10.0.0.1\n10.0.0.2");
     }
@@ -162,7 +172,8 @@ mod tests {
         };
         write(&cfg, &js, &rec(&f)).unwrap();
         write(&cfg, &js, &rec(&f)).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&js).unwrap()).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&js).unwrap()).unwrap();
         assert_eq!(v["computerName"], "PC1");
         let _ = std::fs::remove_dir_all(&dir);
     }

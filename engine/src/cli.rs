@@ -125,7 +125,9 @@ pub fn parse(args: &[String]) -> Invocation {
     } else if a.has("--version") {
         Command::Version
     } else if a.has("--tokens") {
-        Command::Tokens { json: a.has("--json") }
+        Command::Tokens {
+            json: a.has("--json"),
+        }
     } else if a.has("--fonts") {
         Command::Fonts
     } else if a.has("--stop") {
@@ -170,14 +172,23 @@ fn parse_preview(a: &Args) -> PreviewArgs {
     let dir = a
         .value("--preview")
         .map(PathBuf::from)
-        .or_else(|| out_file.as_ref().and_then(|f| f.parent().map(PathBuf::from)))
+        .or_else(|| {
+            out_file
+                .as_ref()
+                .and_then(|f| f.parent().map(PathBuf::from))
+        })
         .unwrap_or_else(|| PathBuf::from("."));
     // Writing a single file only makes sense for one monitor; default to the primary one.
-    let monitor = a.value("--monitor").or_else(|| out_file.as_ref().map(|_| "primary".to_string()));
-    let size = a.value("--size").and_then(|s| parse_size(&s)).map(|(w, h)| {
-        let dpi = a.value("--dpi").and_then(|d| d.parse().ok()).unwrap_or(96);
-        (w, h, dpi)
-    });
+    let monitor = a
+        .value("--monitor")
+        .or_else(|| out_file.as_ref().map(|_| "primary".to_string()));
+    let size = a
+        .value("--size")
+        .and_then(|s| parse_size(&s))
+        .map(|(w, h)| {
+            let dpi = a.value("--dpi").and_then(|d| d.parse().ok()).unwrap_or(96);
+            (w, h, dpi)
+        });
     PreviewArgs {
         dir,
         out_file,
@@ -198,7 +209,10 @@ mod tests {
     #[test]
     fn no_arguments_renders_once() {
         assert_eq!(run("").command, Command::Render { recapture: false });
-        assert_eq!(run("--recapture").command, Command::Render { recapture: true });
+        assert_eq!(
+            run("--recapture").command,
+            Command::Render { recapture: true }
+        );
     }
 
     #[test]
@@ -235,14 +249,17 @@ mod tests {
 
     #[test]
     fn preview_defaults() {
-        let Command::Preview(p) = run("--preview --out C:\\tmp\\a.png --size 1920x1080").command else {
+        let Command::Preview(p) = run("--preview --out C:\\tmp\\a.png --size 1920x1080").command
+        else {
             panic!("expected a preview");
         };
         assert_eq!(p.out_file, Some(PathBuf::from("C:\\tmp\\a.png")));
         assert_eq!(p.monitor.as_deref(), Some("primary"));
         assert_eq!(p.size, Some((1920, 1080, 96)));
 
-        let Command::Preview(p) = run("--preview shots --monitor 1 --size 3840X2160 --dpi 144").command else {
+        let Command::Preview(p) =
+            run("--preview shots --monitor 1 --size 3840X2160 --dpi 144").command
+        else {
             panic!("expected a preview");
         };
         assert_eq!(p.dir, PathBuf::from("shots"));

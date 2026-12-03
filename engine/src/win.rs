@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
-use windows::Win32::Globalization::{DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
+use windows::Win32::Globalization::{
+    DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
+};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Registry::*;
@@ -70,7 +72,9 @@ pub fn reg_value(root: HKEY, sub: &str, name: &str) -> String {
     unsafe {
         let mut ty = REG_VALUE_TYPE::default();
         let mut size = 0u32;
-        if RegGetValueW(root, &hs, &hn, flags, Some(&mut ty), None, Some(&mut size)).is_err() || size == 0 {
+        if RegGetValueW(root, &hs, &hn, flags, Some(&mut ty), None, Some(&mut size)).is_err()
+            || size == 0
+        {
             return String::new();
         }
         let mut buf = vec![0u8; size as usize + 2];
@@ -90,19 +94,29 @@ pub fn reg_value(root: HKEY, sub: &str, name: &str) -> String {
         buf.truncate(size as usize);
         match ty {
             REG_SZ | REG_EXPAND_SZ => {
-                let w: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                let w: Vec<u16> = buf
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
                 string_from_utf16(&w).trim().to_string()
             }
             REG_MULTI_SZ => {
-                let w: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                let w: Vec<u16> = buf
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
                 String::from_utf16_lossy(&w)
                     .split('\0')
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
                     .join("\n")
             }
-            REG_DWORD if buf.len() >= 4 => u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]).to_string(),
-            REG_QWORD if buf.len() >= 8 => u64::from_le_bytes(buf[..8].try_into().unwrap()).to_string(),
+            REG_DWORD if buf.len() >= 4 => {
+                u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]).to_string()
+            }
+            REG_QWORD if buf.len() >= 8 => {
+                u64::from_le_bytes(buf[..8].try_into().unwrap()).to_string()
+            }
             _ => String::new(),
         }
     }
@@ -127,7 +141,13 @@ pub fn format_local(st: &SYSTEMTIME) -> String {
             Some(&mut d),
             PCWSTR::null(),
         );
-        GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(st), PCWSTR::null(), Some(&mut t));
+        GetTimeFormatEx(
+            PCWSTR::null(),
+            TIME_NOSECONDS,
+            Some(st),
+            PCWSTR::null(),
+            Some(&mut t),
+        );
         format!("{} {}", string_from_utf16(&d), string_from_utf16(&t))
     }
 }
@@ -165,7 +185,9 @@ pub fn u64_to_filetime(v: u64) -> FILETIME {
 // ---------------------------------------------------------------- paths & logging
 
 fn env_dir(var: &str) -> PathBuf {
-    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 pub struct Paths;
@@ -189,7 +211,10 @@ impl Paths {
         Self::local().join("deskinfo.log")
     }
     pub fn themes_cache() -> PathBuf {
-        env_dir("APPDATA").join("Microsoft").join("Windows").join("Themes")
+        env_dir("APPDATA")
+            .join("Microsoft")
+            .join("Windows")
+            .join("Themes")
     }
     pub fn exe_dir() -> PathBuf {
         std::env::current_exe()
@@ -207,7 +232,9 @@ impl Paths {
         }
     }
     pub fn settings_app() -> PathBuf {
-        Self::exe_dir().join("Settings").join("DeskInfoSettings.exe")
+        Self::exe_dir()
+            .join("Settings")
+            .join("DeskInfoSettings.exe")
     }
 }
 
@@ -228,12 +255,19 @@ pub fn log(msg: &str) {
     use std::io::Write;
     let path = Paths::log();
     let _ = std::fs::create_dir_all(path.parent().unwrap());
-    if std::fs::metadata(&path).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
+    if std::fs::metadata(&path)
+        .map(|m| m.len() > 512 * 1024)
+        .unwrap_or(false)
+    {
         let old = path.with_extension("log.old");
         let _ = std::fs::remove_file(&old);
         let _ = std::fs::rename(&path, &old);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         let _ = writeln!(f, "{}  {}", iso(&now_local()), msg);
     }
 }

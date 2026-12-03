@@ -24,7 +24,14 @@ impl RectF {
 
 /// Where the info panel goes inside the work area (the monitor minus the taskbar).
 /// The panel is shrunk if it doesn't fit, and never leaves the work area.
-pub fn place_panel(work: RectF, margin: f32, panel_w: f32, panel_h: f32, h: HAlign, v: VAlign) -> RectF {
+pub fn place_panel(
+    work: RectF,
+    margin: f32,
+    panel_w: f32,
+    panel_h: f32,
+    h: HAlign,
+    v: VAlign,
+) -> RectF {
     let w = panel_w.min((work.w - margin * 2.0).max(0.0));
     let hh = panel_h.min((work.h - margin * 2.0).max(0.0));
     let x = match h {
@@ -61,7 +68,12 @@ pub fn fit_image(iw: f32, ih: f32, area: RectF, fit: Fit) -> RectF {
     if fit == Fit::Tile {
         return RectF::new(area.x, area.y, w, h);
     }
-    RectF::new(area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0, w, h)
+    RectF::new(
+        area.x + (area.w - w) / 2.0,
+        area.y + (area.h - h) / 2.0,
+        w,
+        h,
+    )
 }
 
 /// Horizontal start of a line of width `line_w` inside content box [x, x+content_w].
@@ -112,23 +124,39 @@ mod tests {
 
     #[test]
     fn fill_covers_and_crops() {
-        let r = fit_image(1000.0, 500.0, RectF::new(0.0, 0.0, 1920.0, 1080.0), Fit::Fill);
+        let r = fit_image(
+            1000.0,
+            500.0,
+            RectF::new(0.0, 0.0, 1920.0, 1080.0),
+            Fit::Fill,
+        );
         assert!(r.w >= 1920.0 && r.h >= 1080.0);
         assert!((r.h - 1080.0).abs() < 0.01 && (r.x + r.w / 2.0 - 960.0).abs() < 0.01);
     }
 
     #[test]
     fn fit_letterboxes() {
-        let r = fit_image(1000.0, 1000.0, RectF::new(0.0, 0.0, 1920.0, 1080.0), Fit::Fit);
+        let r = fit_image(
+            1000.0,
+            1000.0,
+            RectF::new(0.0, 0.0, 1920.0, 1080.0),
+            Fit::Fit,
+        );
         assert_eq!(r, RectF::new(420.0, 0.0, 1080.0, 1080.0));
     }
 
     #[test]
     fn center_stretch_tile() {
         let a = RectF::new(0.0, 0.0, 100.0, 100.0);
-        assert_eq!(fit_image(50.0, 20.0, a, Fit::Center), RectF::new(25.0, 40.0, 50.0, 20.0));
+        assert_eq!(
+            fit_image(50.0, 20.0, a, Fit::Center),
+            RectF::new(25.0, 40.0, 50.0, 20.0)
+        );
         assert_eq!(fit_image(50.0, 20.0, a, Fit::Stretch), a);
-        assert_eq!(fit_image(50.0, 20.0, a, Fit::Tile), RectF::new(0.0, 0.0, 50.0, 20.0));
+        assert_eq!(
+            fit_image(50.0, 20.0, a, Fit::Tile),
+            RectF::new(0.0, 0.0, 50.0, 20.0)
+        );
     }
 
     #[test]

@@ -9,7 +9,9 @@
 //! values (like files). See `docs/guide/04-windows-concepts.md`.
 
 use crate::win::to_hstring;
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
+};
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "DeskInfo";
@@ -40,14 +42,22 @@ pub fn add_run_entry(command_line: &str) -> bool {
 pub fn remove_run_entry() {
     // SAFETY: plain call with two strings that live until it returns.
     unsafe {
-        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &to_hstring(RUN_KEY), &to_hstring(RUN_VALUE));
+        let _ = RegDeleteKeyValueW(
+            HKEY_CURRENT_USER,
+            &to_hstring(RUN_KEY),
+            &to_hstring(RUN_VALUE),
+        );
     }
 }
 
 /// Builds the command line stored in the Run key, for example
 /// `"C:\Tools\DeskInfo.exe" --watch --config "D:\cfg.json"`.
 /// Paths are quoted so spaces in folder names don't split them.
-pub fn run_command_line(exe: &std::path::Path, watch: bool, config: Option<&std::path::Path>) -> String {
+pub fn run_command_line(
+    exe: &std::path::Path,
+    watch: bool,
+    config: Option<&std::path::Path>,
+) -> String {
     let mut cmd = format!("\"{}\"", exe.display());
     if watch {
         cmd.push_str(" --watch");
