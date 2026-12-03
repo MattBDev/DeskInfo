@@ -63,6 +63,23 @@ jobs:
         run: |
           $f = Get-Item target/${{ matrix.target }}/release/DeskInfo.exe
           "Engine ${{ matrix.arch }}: **$([math]::Round($f.Length / 1KB)) KB**" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+      - name: Import diagnostics
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        working-directory: .
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $out = [System.Collections.Generic.List[string]]::new()
+          $out.Add('### Import diagnostics'); $out.Add('```')
+          $out.AddRange([string[]](& $dumpbin /nologo /dependents engine/target/${{ matrix.target }}/release/DeskInfo.exe))
+          foreach ($d in 'wtsapi32', 'iphlpapi', 'advapi32', 'user32', 'sechost', 'rpcrt4', 'bcryptprimitives', 'kernelbase', 'gdi32full', 'msvcp_win') {
+              $deps = (& $dumpbin /nologo /dependents "$env:windir\System32\$d.dll") -match '^\s+\S+\.dll\s*$' | ForEach-Object { $_.Trim() }
+              $out.Add("$d.dll -> $($deps -join ', ')")
+          }
+          $out.Add('```')
+          $out -join "`n" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          $out | ForEach-Object { Write-Host $_ }
       - name: Smoke tests
         if: matrix.arch == 'x64'
         shell: pwsh
