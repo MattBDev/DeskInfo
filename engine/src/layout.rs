@@ -1,7 +1,14 @@
-//! Geometry helpers, platform-neutral so they can be unit-tested anywhere.
+//! # Geometry: where things go on the screen
+//!
+//! Pure arithmetic on rectangles, with no Windows calls, so it's easy to unit-test. Coordinates
+//! are in pixels, with (0, 0) at the top-left and y growing *downwards* (as in Java's AWT/Swing).
 
 use crate::config::{Fit, HAlign, VAlign};
 
+/// A rectangle: its top-left corner (x, y), width and height.
+///
+/// `#[derive(Clone, Copy)]` makes it a plain value that's copied on assignment, like an `int` in
+/// Java, instead of being moved. That's fine for four small numbers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RectF {
     pub x: f32,
@@ -47,8 +54,9 @@ pub fn place_panel(
     RectF::new(x.round(), y.round(), w.round(), hh.round())
 }
 
-/// Destination rectangle for an image of `iw`×`ih` drawn into `area` with a wallpaper fit mode.
-/// (Tile is handled by the renderer; it returns the image's natural size at the area's origin.)
+/// Where a picture of `iw`×`ih` pixels lands inside `area` for each fit mode. The result may be
+/// bigger than `area` (Fill crops the overflow) or smaller (Fit leaves bars).
+/// Tile is drawn by the renderer; here it just gives the picture's own size at the area's corner.
 pub fn fit_image(iw: f32, ih: f32, area: RectF, fit: Fit) -> RectF {
     if iw <= 0.0 || ih <= 0.0 {
         return area;
@@ -76,7 +84,8 @@ pub fn fit_image(iw: f32, ih: f32, area: RectF, fit: Fit) -> RectF {
     )
 }
 
-/// Horizontal start of a line of width `line_w` inside content box [x, x+content_w].
+/// The x where a line `line_w` wide should start, to be left/centre/right aligned in a box that
+/// starts at `x` and is `content_w` wide.
 pub fn align_x(x: f32, content_w: f32, line_w: f32, a: HAlign) -> f32 {
     match a {
         HAlign::Left => x,

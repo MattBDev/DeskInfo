@@ -1,21 +1,47 @@
-//! `{Token}` expansion. Platform-neutral: values come from a `Source` (the real one is in sysinfo.rs).
+//! # Filling in `{Tokens}`
 //!
-//! Syntax:
-//!   {Name}          built-in field, e.g. {ComputerName}
-//!   {kind:arg}      custom field, e.g. {env:PATH}, {reg:HKLM\...}, {wmiq:SELECT ...}
-//!   {{ and }}       literal braces
+//! A line's value is a *template*: text with tokens in braces, like `{OS} {OSVersion}`.
+//! [`expand`] replaces each token with its value.
+//!
+//! ```text
+//! {Name}          a built-in token, like {ComputerName}
+//! {kind:arg}      a custom token, like {env:PATH}, {reg:HKLM\...}, {wmiq:SELECT ...}
+//! {{ and }}       a literal { or }
+//! ```
+//!
+//! This file knows nothing about Windows. It gets values from a [`Source`], a *trait*: Rust's
+//! version of a Java interface. The real source is `sysinfo::SysInfo`; the tests below use a
+//! small fake one. That's why these tests run on any computer.
+//!
+//! The work happens in two steps: [`parse`] splits the template into [`Piece`]s, then
+//! [`expand`] turns each piece into text.
 
+/// Anything that can look up token values.
 pub trait Source {
     /// Returns the value of a token (without braces), or `None` if the token is unknown.
     fn get(&mut self, token: &str) -> Option<String>;
 }
 
+/// One part of a template.
+///
+/// `&'a str` is a *string slice*: a view into part of the template's text, not a copy (like a
+/// Java `substring` that shares the original's memory). The `'a` says the piece can't outlive the
+/// template it points into; the compiler checks this.
 enum Piece<'a> {
+    /// Plain text, copied as it is.
     Text(&'a str),
+    /// `{{` or `}}`: a single brace.
     Literal(char),
+    /// The text between `{` and `}`, like `OS` or `env:PATH`.
     Token(&'a str),
 }
 
+/// Splits a template into pieces.
+///
+/// It walks the text one byte at a time with an index `i`, and `start` marks where the current
+/// run of plain text began. (Looking at bytes is safe here because `{`, `}` and `:` are single
+/// bytes in UTF-8, and never appear inside a multi-byte character.) A `{` that doesn't start a
+/// valid token is kept as plain text.
 fn parse(template: &str) -> Vec<Piece<'_>> {
     let mut out = Vec::new();
     let b = template.as_bytes();
@@ -91,8 +117,11 @@ pub fn tokens(template: &str) -> Vec<String> {
         .collect()
 }
 
-/// Expands a template. Returns "" when the template contains tokens and every one of them is empty,
-/// so lines like "Domain: {DnsDomain}" can be hidden on machines where it doesn't apply.
+/// Fills in every token. A token the source doesn't know stays visible as `{Name}`, so a typo
+/// is easy to spot.
+///
+/// Returns "" when the template has tokens and every one of them is empty, so a line like
+/// "Domain: {DnsDomain}" can be hidden on a PC that isn't in a domain.
 pub fn expand(template: &str, src: &mut dyn Source) -> String {
     let mut out = String::new();
     let (mut any_token, mut any_value) = (false, false);

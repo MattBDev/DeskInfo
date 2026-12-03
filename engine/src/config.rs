@@ -1,8 +1,27 @@
-//! Settings. The JSON format is a superset of DeskInfo v1's, so old config files keep working.
-//! Every field is optional in the file; anything missing takes its default.
+//! # The settings (`config.json`)
+//!
+//! This file defines what can go in `config.json`, and is shared by DeskInfo.exe and the
+//! settings app (which includes it with `#[path = ...]`), so both always agree on the format.
+//!
+//! ## How JSON becomes a struct
+//! The `serde` library reads and writes JSON for us, much like Jackson or Gson in Java:
+//! - `#[derive(Serialize, Deserialize)]` on a struct generates the conversion code.
+//! - `#[serde(rename_all = "camelCase")]` means the Rust field `font_size` is `fontSize` in JSON.
+//! - `#[serde(default)]` means a field missing from the file takes its value from the struct's
+//!   `Default` (see `impl Default for Config` below). So every setting is optional, and a config
+//!   file from an older version still loads.
+//! - `skip_serializing_if` leaves a field out when saving if it has its default value, which
+//!   keeps saved files short.
+//!
+//! The format is a superset of DeskInfo version 1's; [`Config::migrate`] converts the two
+//! version-1 keys that changed.
 
 use serde::{Deserialize, Serialize};
 
+/// Everything in `config.json`.
+///
+/// Colours are text like `#AARRGGBB` (see [`parse_color`]) and choices like `position` are text
+/// too, so the JSON is easy to edit by hand. They're turned into enums only when used.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
@@ -57,6 +76,7 @@ pub struct Config {
     pub fallback_background_color: Option<String>,
 }
 
+/// One line of the panel: a label, and a value that may contain `{Tokens}`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Line {
@@ -72,6 +92,9 @@ pub struct Line {
     pub style: Option<LineStyle>,
 }
 
+/// Per-line changes to the panel-wide text style. Every field is an `Option`: `None` (missing
+/// from the JSON) means "use the panel's setting". `Option<T>` is Rust's version of Java's
+/// `Optional<T>`, and replaces `null`, which Rust doesn't have.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LineStyle {
@@ -95,6 +118,7 @@ pub struct LineStyle {
     pub align: Option<String>,
 }
 
+/// What goes behind the panel.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Background {
@@ -106,6 +130,7 @@ pub struct Background {
     pub image_position: String,
 }
 
+/// The inventory export: a CSV or JSON file with one row per computer (or per run).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Export {
@@ -118,6 +143,7 @@ pub struct Export {
     pub mode: String,
 }
 
+// Helpers for `skip_serializing_if`: "leave this out of the saved file when...".
 fn is_zero(v: &u32) -> bool {
     *v == 0
 }
@@ -181,6 +207,7 @@ impl Default for Config {
     }
 }
 
+/// The lines a new config starts with.
 pub fn default_lines() -> Vec<Line> {
     [
         ("User", "{Domain}\\{UserName}"),
@@ -209,6 +236,8 @@ pub fn default_lines() -> Vec<Line> {
 }
 
 impl Config {
+    /// Reads a config from JSON text. Fails (with serde's description of the problem) only if
+    /// the text isn't valid JSON or a value has the wrong type.
     pub fn from_json(text: &str) -> Result<Config, serde_json::Error> {
         // Tolerate a UTF-8 BOM (Notepad on older Windows writes one).
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -217,11 +246,13 @@ impl Config {
         Ok(cfg)
     }
 
+    /// The config as indented JSON, ready to save.
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
-    /// Fold v1 keys into the v2 `background` section.
+    /// Moves the version-1 keys `wallpaperOverride` and `fallbackBackgroundColor` into the
+    /// `background` section, unless the file already has one.
     fn migrate(&mut self, raw: &str) {
         let has_background = serde_json::from_str::<serde_json::Value>(raw)
             .ok()
@@ -243,8 +274,14 @@ impl Config {
     }
 }
 
-// ------------------------------------------------------------------ enums parsed leniently
+// ------------------------------------------------------------------------------------------------
+// Turning text settings into enums
+//
+// These parsers never fail: anything they don't recognise gives the default. A typo in the
+// config should give a sensible picture, not an error at logon.
+// ------------------------------------------------------------------------------------------------
 
+/// Horizontal alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HAlign {
     Left,
@@ -252,6 +289,7 @@ pub enum HAlign {
     Right,
 }
 
+/// Vertical alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VAlign {
     Top,
@@ -287,6 +325,7 @@ pub fn parse_position(s: &str) -> (HAlign, VAlign) {
     (h, v)
 }
 
+/// "Left", "Center" or "Right" (default Left).
 pub fn parse_align(s: &str) -> HAlign {
     match s.trim().to_ascii_lowercase().as_str() {
         "center" | "centre" | "middle" => HAlign::Center,
@@ -295,6 +334,9 @@ pub fn parse_align(s: &str) -> HAlign {
     }
 }
 
+/// How a picture is fitted to the screen. The names match Windows' own wallpaper settings:
+/// Fill (cover, cropping edges), Fit (show all, with bars), Stretch (distort to fit), Center
+/// (actual size), Tile (repeat), Span (one picture across all monitors).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(clippy::enum_variant_names)] // names match Windows' wallpaper styles
 pub enum Fit {
@@ -306,6 +348,7 @@ pub enum Fit {
     Span,
 }
 
+/// A fit name (default Fill).
 pub fn parse_fit(s: &str) -> Fit {
     match s.trim().to_ascii_lowercase().as_str() {
         "center" | "centre" => Fit::Center,
@@ -317,9 +360,11 @@ pub fn parse_fit(s: &str) -> Fit {
     }
 }
 
-/// Colour as (a, r, g, b). Accepts #RRGGBB, #AARRGGBB, and a few names.
+/// A colour as (alpha, red, green, blue). Accepts `#RRGGBB`, `#AARRGGBB` (alpha first, as in
+/// XAML; `00` is invisible, `FF` solid) and a few names. Anything else gives `fallback`.
 pub fn parse_color(s: &str, fallback: (u8, u8, u8, u8)) -> (u8, u8, u8, u8) {
     let t = s.trim().trim_start_matches('#');
+    // Two hex digits starting at position `i` as a number 0-255, or `None` if they aren't hex.
     let hex = |i: usize| u8::from_str_radix(&t[i..i + 2], 16).ok();
     let parsed = if t.len() == 6 && t.is_ascii() {
         match (hex(0), hex(2), hex(4)) {
@@ -347,6 +392,8 @@ pub fn parse_color(s: &str, fallback: (u8, u8, u8, u8)) -> (u8, u8, u8, u8) {
     parsed.unwrap_or(fallback)
 }
 
+// Unit tests, like JUnit tests: `cargo test` runs every `#[test]` function. `#[cfg(test)]` means
+// this module is only compiled for testing.
 #[cfg(test)]
 mod tests {
     use super::*;

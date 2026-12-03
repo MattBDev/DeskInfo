@@ -1,17 +1,27 @@
-//! Inventory export (BgInfo's "database" option): CSV or JSON, appended or overwritten.
-//! File writing is plain std, so this module is platform-neutral.
+//! # The inventory export
+//!
+//! Like BgInfo's "database" option: each run writes the computer's values to a file, often a
+//! shared file on a network drive that collects every PC in an office. CSV (opens in Excel) or
+//! JSON; appended (one row per run) or overwritten.
+//!
+//! Only standard Rust file handling is used, so the tests run on any computer.
 
 use crate::config::Export;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 
+/// One run's values. It *borrows* its text (`&'a str`) rather than owning copies, because it
+/// only lives for the moment it takes to write the file.
 pub struct Record<'a> {
     pub timestamp: &'a str,
     pub computer: &'a str,
     pub fields: &'a [(String, String)],
 }
 
+/// Makes one value safe for a CSV cell: wraps it in quotes if it has a comma, quote or line
+/// break (doubling any quotes inside), and puts `'` before a leading `=`, `+`, `-` or `@` so
+/// Excel shows it as text instead of running it as a formula.
 pub fn csv_escape(s: &str) -> String {
     // Also neutralise spreadsheet formula injection from values like "=cmd|...".
     let s = if s.starts_with(['=', '+', '-', '@']) {
@@ -31,6 +41,7 @@ fn csv_line(cells: impl IntoIterator<Item = String>) -> String {
     v.join(",") + "\r\n"
 }
 
+/// `Timestamp,ComputerName,<label>,<label>...`
 pub fn csv_header(r: &Record) -> String {
     csv_line(
         ["Timestamp".to_string(), "ComputerName".to_string()]
@@ -39,6 +50,7 @@ pub fn csv_header(r: &Record) -> String {
     )
 }
 
+/// One data row. Values with several lines are joined with "; " to stay on one row.
 pub fn csv_row(r: &Record) -> String {
     csv_line(
         [r.timestamp.to_string(), r.computer.to_string()]
@@ -47,6 +59,8 @@ pub fn csv_row(r: &Record) -> String {
     )
 }
 
+/// The record as a JSON object. Two lines with the same label get "(2)" etc. added, since a
+/// JSON object can't have the same key twice.
 pub fn json_object(r: &Record) -> serde_json::Value {
     let mut fields = serde_json::Map::new();
     for (k, v) in r.fields {
