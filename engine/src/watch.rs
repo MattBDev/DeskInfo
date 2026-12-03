@@ -86,6 +86,10 @@ pub fn run(cfg_path: PathBuf) -> i32 {
         };
         let _ = ResetEvent(quit);
 
+        // No keyboard input ever reaches this window. Turning input methods off for the process
+        // keeps the text-input framework (msctf, and COM with it) from attaching to the window.
+        let _ = windows::Win32::UI::Input::Ime::ImmDisableIME(u32::MAX);
+
         let hinst: HINSTANCE = GetModuleHandleW(None).map(|m| m.into()).unwrap_or_default();
         let class = w!("DeskInfoWatch");
         let wc = WNDCLASSW {
