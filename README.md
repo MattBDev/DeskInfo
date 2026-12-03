@@ -2,7 +2,10 @@
 
 A BgInfo-style tool: it draws system information onto your desktop wallpaper. Unlike BgInfo, it doesn't break the wallpaper when you dock or undock a laptop.
 
-It's a single ~60 KB `.exe` for .NET Framework 4.8, which ships with every Windows 10 and Windows 11 install, so you don't need to install anything.
+It comes in two parts:
+
+- **`DeskInfo.exe`**: the engine. It's a ~700 KB native Rust exe with no runtime to install. It draws the info, and with `--watch` it stays resident using about 5 MB of private memory and 0% CPU while idle.
+- **`Settings\DeskInfoSettings.exe`**: an optional WinUI 3 settings app with a live preview. It only runs while it's open, and it carries its own Windows App Runtime, so nothing needs to be installed.
 
 ## Why BgInfo breaks your wallpaper
 
@@ -23,17 +26,17 @@ DeskInfo works differently:
 
 Even if Windows re-applies the wallpaper before DeskInfo redraws (for example in the second right after docking), the style is "Fill". The worst case is a slightly scaled image for a moment, never tiling.
 
-## Quick start
+## Install
 
-1. Set the wallpaper you want in **Settings → Personalization → Background** as usual. If BgInfo was running, set your real wallpaper again first and remove BgInfo from Startup.
-2. Copy `DeskInfo.exe` somewhere permanent, for example `%LOCALAPPDATA%\Programs\DeskInfo\`.
-3. Open a terminal there and run:
+1. Download `DeskInfo-win-x64.zip` (or `-arm64`) from the [releases](https://github.com/MattBDev/DeskInfo/releases) or from the latest [build](https://github.com/MattBDev/DeskInfo/actions), and extract it somewhere permanent, for example `%LOCALAPPDATA%\Programs\DeskInfo\`.
+2. If BgInfo was running, remove it from Startup and set your real wallpaper again.
+3. Open `Settings\DeskInfoSettings.exe`, arrange the info, then go to **Behavior** and turn on **Draw the info when I sign in** and **Keep it up to date**.
+
+You can do the same from a terminal:
 
 ```bat
 DeskInfo.exe --install --watch
 ```
-
-This adds DeskInfo to your logon (HKCU Run key, no admin needed) and starts the watcher.
 
 To remove it and get your wallpaper back:
 
@@ -41,112 +44,115 @@ To remove it and get your wallpaper back:
 DeskInfo.exe --uninstall
 ```
 
+The settings app is optional. `DeskInfo.exe` on its own does everything, and you can edit `config.json` by hand.
+
 ### Run-once mode, like BgInfo
 
-If you'd rather nothing stays running, use `DeskInfo.exe --install` without `--watch`. It renders at logon and exits. It still fixes the tiling problem, because each image matches its monitor and uses Fill. The text just won't refresh until the next logon or a manual run when you change monitors.
+`DeskInfo.exe --install` without `--watch` renders at logon and exits. It still fixes the tiling, because each image matches its monitor and uses Fill. The text just isn't refreshed when you dock until the next logon or a manual run.
 
 ### What `--watch` costs
 
-The watcher doesn't poll. It sleeps on Windows messages: display change, network address change, session unlock/resume, wallpaper change, and config file save. It uses 0% CPU and roughly 15–25 MB of RAM. You can set `refreshMinutes` if you also want a timed refresh, for example to keep uptime current.
+The watcher doesn't poll. It sleeps on Windows events: display change, DPI/work-area change, network address change, unlock/reconnect, resume, wallpaper change, and config file save. Redraws are debounced by 2 seconds. On the CI runner it measured **4.8 MB private memory and no measurable CPU over 10 s idle**. `refreshMinutes` adds a timed redraw, for example to keep `{Uptime}` current. `trayIcon: true` adds a notification-area icon with Show info, Refresh now, Settings…, Stop watching, and Restore wallpaper.
+
+## BgInfo features and how DeskInfo does them
+
+| BgInfo | DeskInfo |
+|---|---|
+| Fields (IP, DNS, disks, OS, …) | 37 built-in fields: see the **All fields** list on the Content page, or `DeskInfo.exe --tokens` |
+| Custom fields: environment, registry, WMI, file, file version/time, VBScript | `{env:}`, `{reg:}`, `{wmi:Class.Prop}`, `{wmiq:[namespace\|]SELECT … WHERE …}`, `{file:}`, `{fileversion:}`, `{filetime:}`, and `{script:}` for `.ps1`, `.vbs`, `.js`, `.cmd` and `.bat` (stdout, 10 s limit) |
+| Rich text editor (fonts, sizes, bold/italic/underline, colors, alignment per line) | Per-line `style` with font, size, bold, italic, underline, value and label colors, and left/center/right alignment, plus separators and blank lines |
+| Position (9 spots), monitors, limit lines / text width | 9 positions, all or primary monitor, `maxValues` per line, `textWidthLimit` with ellipsis |
+| Background: wallpaper, color, image + fit | `background.mode` Wallpaper / Color / Image with Fill, Fit, Stretch, Center, Tile or Span |
+| Timer / refresh | `--watch` (event-driven) + `refreshMinutes` |
+| Database (inventory to a file) | `export`: CSV or JSON (JSON Lines when appending), append or overwrite, UNC paths fine |
+| `.bgi` profiles | JSON profiles: **Open…** / **Save as…** in the app, `--config file.json` on the command line |
+| Popup window with the values | Tray icon **Show info**, or `DeskInfoSettings.exe --info` (with Copy) |
+| Logon screen background | Not included (by request) |
 
 ## Commands
 
 ```
-DeskInfo.exe                    Render once and exit
-DeskInfo.exe --watch            Stay resident and redraw on dock/undock/DPI/network/unlock/wallpaper change
-DeskInfo.exe --install [--watch]  Run at logon
-DeskInfo.exe --uninstall        Remove from logon, stop watcher, restore wallpaper
-DeskInfo.exe --restore          Restore original wallpaper (stays installed)
-DeskInfo.exe --stop             Stop the watcher
-DeskInfo.exe --recapture        Treat whatever is on screen now as the new original
-DeskInfo.exe --preview C:\tmp   Write the per-monitor PNGs to a folder; don't touch the desktop
-DeskInfo.exe --edit             Open the config in Notepad (the watcher redraws when you save)
-DeskInfo.exe --tokens           List available {Tokens}
-DeskInfo.exe --config file.json Use a specific config file
+DeskInfo.exe                      Render once and exit
+DeskInfo.exe --watch              Stay resident and redraw on dock/undock/DPI/network/unlock/wallpaper change
+DeskInfo.exe --install [--watch]  Run at logon (HKCU Run key, no admin)
+DeskInfo.exe --uninstall          Remove from logon, stop the watcher, restore the wallpaper
+DeskInfo.exe --restore            Restore the original wallpaper (stays installed)
+DeskInfo.exe --stop               Stop the watcher
+DeskInfo.exe --recapture          Treat whatever is on screen now as the new original
+DeskInfo.exe --preview [dir] [--out file.png] [--monitor primary|N] [--size WxH --dpi N]
+                                  Render PNGs without touching the desktop
+DeskInfo.exe --export             Write the inventory row only
+DeskInfo.exe --settings | --edit  Open the settings app | the config in Notepad
+DeskInfo.exe --info | --info-json Show the current values | print them as JSON
+DeskInfo.exe --tokens [--json] | --fonts
+DeskInfo.exe --config file.json   Use a specific config (profile)
 ```
-
-If you change your wallpaper in Settings while the watcher is running, it picks up the new picture automatically. Without the watcher, the next run picks it up.
 
 ## Configuration
 
-DeskInfo looks for the config in two places, in this order:
+The config is looked up in this order:
 
-1. `config.json` next to the exe (portable mode; handy for pushing to many PCs)
+1. `config.json` next to `DeskInfo.exe` (portable mode, handy for pushing to many PCs)
 2. `%APPDATA%\DeskInfo\config.json`, which is created with defaults on first run
 
-You only need to include the settings you want to change. Anything missing uses the default:
+Only include what you want to change. Configs from DeskInfo v1 still work (`wallpaperOverride` and `fallbackBackgroundColor` are migrated).
 
 ```json
 {
   "position": "BottomRight",
-  "fontSize": 9,
-  "panelColor": "#00000000",
   "lines": [
-    { "label": "Host",    "value": "{ComputerName}" },
-    { "label": "IP",      "value": "{IPv4}" },
-    { "label": "Asset",   "value": "{reg:HKLM\\SOFTWARE\\Contoso\\AssetTag}" },
-    { "label": "Support", "value": "Call x4357" }
-  ]
+    { "label": "Host", "value": "{ComputerName}" },
+    { "label": "IP",   "value": "{IPv4}", "maxValues": 2 },
+    { "type": "Separator" },
+    { "label": "Asset", "value": "{reg:HKLM\\SOFTWARE\\Contoso\\AssetTag}" },
+    { "label": "", "value": "Support: call x4357", "style": { "align": "Center", "color": "#FFFFD54F", "underline": true } }
+  ],
+  "background": { "mode": "Wallpaper" },
+  "export": { "enabled": true, "path": "\\\\server\\share\\inventory.csv", "format": "Csv", "mode": "Append" }
 }
 ```
 
 | Setting | Default | Notes |
 |---|---|---|
-| `position` | `TopRight` | `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`, `Center` |
+| `position` | `TopRight` | `TopLeft`, `TopCenter`, `TopRight`, `CenterLeft`, `Center`, `CenterRight`, `BottomLeft`, `BottomCenter`, `BottomRight` |
 | `margin` | `24` | Gap from the work-area edge, in DIPs (scaled per monitor) |
-| `monitors` | `All` | `All` or `Primary`. The other monitors still get a correctly sized wallpaper |
-| `font` | `Segoe UI` | Any installed font |
-| `fontSize` / `titleFontSize` | `10` / `20` | Points at 100% scaling. Scaled automatically per monitor |
-| `titleColor`, `labelColor`, `valueColor` | white | `#RRGGBB` or `#AARRGGBB` |
-| `textShadow` | `true` | |
-| `panelColor` | `#73000000` | Translucent panel behind the text. `#00000000` turns it off |
-| `panelPadding`, `panelCornerRadius` | `16`, `10` | |
-| `title` | `{ComputerName}` | Large heading. Use `""` for none |
-| `lines` | (see `--edit`) | `label` and `value`. Values can contain several tokens and plain text |
-| `hideEmptyLines` | `true` | Hide a line when all of its tokens are empty (for example, no domain) |
-| `hideVirtualAdapters` | `true` | Hide Hyper-V/WSL/VMware/VirtualBox/Bluetooth/VPN-TAP adapters |
-| `wallpaperOverride` | `""` | Always use this image instead of your wallpaper (for example, a corporate background) |
-| `fallbackBackgroundColor` | `#FF1F2A44` | Used if there's no picture |
-| `refreshMinutes` | `0` | Timed redraw in `--watch` mode (0 = events only) |
+| `monitors` | `All` | `All` or `Primary`. Other monitors still get a correctly sized wallpaper |
+| `textWidthLimit` | `0` | Max value width in DIPs. Longer values end in "…" |
+| `font`, `fontSize`, `titleFontSize` | `Segoe UI`, `10`, `20` | Points at 100% scaling, scaled per monitor DPI |
+| `titleColor`, `labelColor`, `valueColor` | white | `#RRGGBB`, `#AARRGGBB` or a color name |
+| `titleAlign`, `valueBold`, `textShadow` | `Left`, `true`, `true` | |
+| `panelColor`, `panelPadding`, `panelCornerRadius` | `#73000000`, `16`, `10` | Alpha 0 turns the panel off |
+| `title` | `{ComputerName}` | `""` for none |
+| `lines[]` | 15 common fields | `label`, `value`, `type` (`Line`/`Separator`/`Spacer`), `maxValues`, `style` {`font`, `fontSize`, `bold`, `italic`, `underline`, `color`, `labelColor`, `align`} |
+| `hideEmptyLines`, `hideVirtualAdapters` | `true`, `true` | Virtual = Hyper-V switches, WSL, VMware/VirtualBox host adapters, Bluetooth, VPN taps, Docker, … |
+| `background` | Wallpaper | `mode` `Wallpaper`/`Color`/`Image`, `color`, `image`, `imagePosition` |
+| `refreshMinutes`, `trayIcon` | `0`, `false` | `--watch` only |
+| `export` | off | `enabled`, `path`, `format` `Csv`/`Json`, `mode` `Append`/`Overwrite` |
 
-### Tokens
-
-`{ComputerName} {UserName} {Domain} {DnsDomain} {LogonServer} {OS} {OSVersion} {OSBuild} {Architecture}
-{BootTime} {Uptime} {CPU} {Cores} {Memory} {FreeMemory} {Disks} {IPv4} {IPv6} {Subnet} {Gateway} {DNS} {MAC}
-{Manufacturer} {Model} {BIOS} {Serial} {TimeZone} {Timestamp}`
-
-Tokens that read from the system:
-
-- `{env:NAME}` – environment variable
-- `{reg:HKLM\Path\To\Key\ValueName}` – registry value (HKLM or HKCU)
-- `{wmi:Win32_Class.Property}` – WMI query, for example `{wmi:Win32_ComputerSystem.TotalPhysicalMemory}`
-
-Network values are sorted so the adapter that has a default gateway comes first. That's the one actually carrying traffic, so on a dock it's usually the dock's Ethernet.
+Network values are sorted so the adapter with a default gateway comes first. That's the one carrying traffic, so on a dock it's usually the dock's Ethernet.
 
 ## Notes and limits
 
-- **Windows Spotlight and slideshow** wallpapers change by themselves. Setting any static wallpaper, whether from BgInfo or DeskInfo, turns them off. DeskInfo captures the picture that's showing when it first runs.
-- The first run captures whatever wallpaper is showing. If that's an old BgInfo bitmap, set your real wallpaper again and run `DeskInfo.exe --recapture`.
-- DeskInfo only changes the desktop wallpaper, not the lock screen.
-- Files: rendered images are in `%LOCALAPPDATA%\DeskInfo\rendered` (old ones are cleaned up automatically). Backups of your originals are in `%LOCALAPPDATA%\DeskInfo\originals`. The log is `%LOCALAPPDATA%\DeskInfo\deskinfo.log`.
-- The exe isn't code-signed, so SmartScreen may warn the first time you run it ("More info → Run anyway"). You can build it yourself instead (see below).
+- **Windows Spotlight and slideshows** change the wallpaper by themselves. Any static wallpaper, from BgInfo or DeskInfo, turns them off. DeskInfo captures the picture that's showing when it first runs.
+- If the captured picture is an old BgInfo bitmap, set your real wallpaper again and run `DeskInfo.exe --recapture`.
+- Only the desktop wallpaper is changed, not the lock or logon screen.
+- Files: rendered images are in `%LOCALAPPDATA%\DeskInfo\rendered`, backups of your originals in `%LOCALAPPDATA%\DeskInfo\originals`, and the log is `%LOCALAPPDATA%\DeskInfo\deskinfo.log`.
+- The binaries aren't code-signed, so SmartScreen may warn the first time ("More info → Run anyway").
 
 ## Building from source
 
-You need the .NET SDK (6 or newer), on Windows or Linux:
+You need Rust (stable, 1.95 or newer) with the MSVC toolchain, on Windows:
 
+```bat
+cd engine
+cargo build --release
+cd ..\settings
+cargo build --release
 ```
-cd src
-dotnet build -c Release
-```
 
-The output is `src/bin/Release/net48/DeskInfo.exe`. The reference assemblies come from NuGet, so you don't need the .NET Framework targeting pack.
+The settings build downloads the Windows App Runtime from NuGet and stages it next to `DeskInfoSettings.exe` (`windows-reactor-setup`). To put a package together, copy the runtime files and the exe from `settings\target\release` into a `Settings` folder next to `DeskInfo.exe`. CI does this in `.github/workflows/build.yml`.
 
-### Source layout
-
-- `Program.cs` – command line, install/uninstall, `--watch` event loop with debounce
-- `Engine.cs` – enumerates monitors, remembers originals, renders each monitor, applies it with `IDesktopWallpaper`
-- `Renderer.cs` – GDI+ drawing (wallpaper fit modes including Span, the DPI-scaled text panel)
-- `SystemInfo.cs` – token expansion and the system information gathering
-- `Config.cs` – settings, paths, logging
-- `Native.cs` – Win32/COM interop
+- `engine/`: config, templates, layout and export are platform-neutral and unit-tested (`cargo test`). `sysinfo`, `render` (Direct2D/DirectWrite/WIC), `engine` (IDesktopWallpaper), `watch` (event loop and tray) and `main` (CLI) are Windows-only.
+- `settings/`: WinUI 3 app built with [windows-reactor](https://crates.io/crates/windows-reactor) (preview). It shares the engine's `config.rs` and calls `DeskInfo.exe` for previews, fields and fonts.
+- `ci/`: smoke tests that run on the Windows runner (previews at 1080p/96 dpi and 4K/144 dpi, every field, export, apply/restore, watcher memory and CPU, settings screenshots).
+- `docs/NOTES.md`: design notes (why MinGW shows up, Reactor, SHA-256 checkout, future MSIX).

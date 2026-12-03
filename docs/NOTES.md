@@ -54,3 +54,13 @@ app on .NET 11 (supported until 2028-11-14), which talks to the engine through `
 This repository uses SHA-256 object IDs (`git rev-parse --show-object-format` prints `sha256`).
 `actions/checkout` only handles SHA-1 repositories and fails with "couldn't find remote ref", so the
 workflow does the checkout itself with `git init --object-format=sha256` + `git fetch <sha>`.
+
+## Future MSIX package (self-signed)
+
+The zip is a self-contained folder today. An MSIX can be added later without code changes:
+`DeskInfo.exe` already keeps all state in `%APPDATA%`/`%LOCALAPPDATA%` (no writes next to the exe),
+and the settings app bootstraps its bundled Windows App Runtime, so it also runs from a package.
+Steps when it's wanted: `winapp manifest` for an `appxmanifest.xml` (two Application entries, or an
+execution alias for `DeskInfo.exe`), `winapp cert generate` for a self-signed certificate, then
+`winapp package` + `winapp sign`, and install the .cer in Trusted People on target PCs. In a package,
+"run at logon" should use a `windows.startupTask` extension instead of the HKCU Run key.
