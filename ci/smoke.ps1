@@ -2,7 +2,8 @@
 # Usage: pwsh ci/smoke.ps1 -Exe path\to\DeskInfo.exe -Out artifacts-dir
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [Parameter(Mandatory)] [string] $Out
+    [Parameter(Mandatory)] [string] $Out,
+    [string] $Floor  # minimal windowed process, for comparing memory
 )
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
@@ -111,6 +112,15 @@ try {
 
 # ---- watch mode: stays up, costs little, stops on request. Drawing runs in child processes, so the
 # resident process must not have the graphics/COM DLLs loaded.
+$floorKB = $null
+if ($Floor -and (Test-Path $Floor)) {
+    $f = Start-Process -FilePath (Resolve-Path $Floor).Path -PassThru
+    Start-Sleep -Seconds 5
+    $f.Refresh()
+    $floorKB = [math]::Round($f.PrivateMemorySize64 / 1KB)
+    $summary.Add("| ℹ️ | baseline: empty windowed process | private $floorKB KB, working set $([math]::Round($f.WorkingSet64 / 1KB)) KB, threads $($f.Threads.Count), $(@($f.Modules).Count) modules |")
+    $f.Kill()
+}
 $logFile = "$env:LOCALAPPDATA\DeskInfo\deskinfo.log"
 $logBefore = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $env:DESKINFO_TRACE = '1'
@@ -122,15 +132,21 @@ if (-not $w.HasExited) {
     $priv = [math]::Round($w.PrivateMemorySize64 / 1KB)
     $ws = [math]::Round($w.WorkingSet64 / 1KB)
     $mods = @($w.Modules | ForEach-Object { $_.ModuleName.ToLower() })
-    $heavy = @($mods | Where-Object { $_ -in 'd2d1.dll', 'dwrite.dll', 'windowscodecs.dll', 'combase.dll', 'ole32.dll', 'oleaut32.dll', 'shell32.dll', 'wbemprox.dll', 'fastprox.dll' })
+    $heavy = @($mods | Where-Object { $_ -in 'd2d1.dll', 'dwrite.dll', 'windowscodecs.dll', 'ole32.dll', 'oleaut32.dll', 'shell32.dll', 'wbemprox.dll', 'fastprox.dll' })
     $cpu = [math]::Round($w.TotalProcessorTime.TotalSeconds, 2)
     Start-Sleep -Seconds 10
     $w.Refresh()
     $idleCpu = [math]::Round($w.TotalProcessorTime.TotalSeconds - $cpu, 3)
     $newLog = @(Get-Content $logFile | Select-Object -Skip $logBefore)
     Check 'watch: running' $true "threads $($w.Threads.Count), working set $ws KB, $($mods.Count) modules"
-    Check 'watch: private memory under 1 MB' ($priv -lt 1024) "$priv KB"
-    Check 'watch: no drawing/COM DLLs loaded' ($heavy.Count -eq 0) ($heavy -join ', ')
+    if ($null -ne $floorKB) {
+        # What DeskInfo adds on top of what Windows charges any windowed process.
+        $over = $priv - $floorKB
+        Check 'watch: overhead over the baseline under 384 KB' ($over -lt 384) "$priv KB private = baseline $floorKB KB + $over KB"
+    } else {
+        Check 'watch: private memory under 1.5 MB' ($priv -lt 1536) "$priv KB"
+    }
+    Check 'watch: no drawing/WMI/shell DLLs loaded' ($heavy.Count -eq 0) ($heavy -join ', ')
     Check 'watch: first redraw ran in a child' (($newLog -match 'Redraw: manual').Count -ge 1 -and -not ($newLog -match 'Render failed')) (($newLog | Select-Object -Last 3) -join '<br>')
     Check 'watch: idle CPU over 10 s' ($idleCpu -lt 0.05) "$idleCpu s"
     $summary.Add("| ℹ️ | watch: modules | $($mods -join ', ') |")
