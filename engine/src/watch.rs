@@ -72,7 +72,29 @@ pub fn signal_quit() {
     }
 }
 
+/// With DESKINFO_TRACE set, logs private memory and whether COM is loaded at each startup step.
+pub fn trace(step: &str) {
+    if std::env::var_os("DESKINFO_TRACE").is_none() {
+        return;
+    }
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+    unsafe {
+        let mut pmc = PROCESS_MEMORY_COUNTERS_EX {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            ..Default::default()
+        };
+        let _ = GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc as *mut _ as *mut PROCESS_MEMORY_COUNTERS, pmc.cb);
+        let com = GetModuleHandleW(w!("combase.dll")).is_ok();
+        log(&format!(
+            "trace {step}: private {} KB, combase {}",
+            pmc.PrivateUsage / 1024,
+            if com { "loaded" } else { "-" }
+        ));
+    }
+}
+
 pub fn run(cfg_path: PathBuf) -> i32 {
+    trace("start");
     unsafe {
         let Ok(mutex) = CreateMutexW(None, true, &h(MUTEX)) else {
             return 1;
@@ -99,6 +121,7 @@ pub fn run(cfg_path: PathBuf) -> i32 {
             ..Default::default()
         };
         RegisterClassW(&wc);
+        trace("class");
         // A real (hidden) top-level window: message-only windows don't get broadcast messages.
         let Ok(hwnd) = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -117,6 +140,7 @@ pub fn run(cfg_path: PathBuf) -> i32 {
             return 1;
         };
         let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+        trace("window+wts");
 
         let cfg = crate::load_config(&cfg_path);
         STATE.with(|s| {
@@ -144,6 +168,7 @@ pub fn run(cfg_path: PathBuf) -> i32 {
         };
         let mut ignored = HANDLE::default();
         NotifyAddrChange(&mut ignored, &ov);
+        trace("addrchange");
 
         // Config file saves: watch the folder, then compare the file's timestamp.
         let cfg_dir = cfg_path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
@@ -156,9 +181,11 @@ pub fn run(cfg_path: PathBuf) -> i32 {
         .unwrap_or(INVALID_HANDLE_VALUE);
         let mtime = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
         let mut cfg_stamp: Option<SystemTime> = mtime(&cfg_path);
+        trace("dirwatch");
 
         log("Watcher started.");
         render(hwnd, R_MANUAL);
+        trace("spawned");
 
         let mut handles = vec![quit, addr_event];
         if dir_change != INVALID_HANDLE_VALUE {

@@ -113,7 +113,9 @@ try {
 # resident process must not have the graphics/COM DLLs loaded.
 $logFile = "$env:LOCALAPPDATA\DeskInfo\deskinfo.log"
 $logBefore = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
+$env:DESKINFO_TRACE = '1'
 $w = Start-Process -FilePath $Exe -ArgumentList '--watch' -PassThru
+$env:DESKINFO_TRACE = $null
 Start-Sleep -Seconds 10
 $w.Refresh()
 if (-not $w.HasExited) {
@@ -132,6 +134,7 @@ if (-not $w.HasExited) {
     Check 'watch: first redraw ran in a child' (($newLog -match 'Redraw: manual').Count -ge 1 -and -not ($newLog -match 'Render failed')) (($newLog | Select-Object -Last 3) -join '<br>')
     Check 'watch: idle CPU over 10 s' ($idleCpu -lt 0.05) "$idleCpu s"
     $summary.Add("| ℹ️ | watch: modules | $($mods -join ', ') |")
+    $summary.Add("| ℹ️ | watch: startup trace | $((@($newLog -match 'trace ') -replace '^\S+ \S+\s+', '') -join '<br>') |")
     Run '--stop' | Out-Null
     Check 'watch: --stop' ($w.WaitForExit(10000)) ''
 } else {
