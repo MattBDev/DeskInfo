@@ -1,4 +1,9 @@
-//! `--info`: BgInfo-style popup with the current values and a Copy button (opened from the tray icon).
+//! # The info window (`--info`)
+//!
+//! A small window listing the current values, with a Copy button, like BgInfo's popup. Opened
+//! from the tray icon or `DeskInfo.exe --info`. It gets the values by running
+//! `DeskInfo.exe --info-json`. Same state → message → update → view pattern as `app/mod.rs`, but
+//! small enough to read in one go.
 
 use crate::{cli, native};
 use std::path::PathBuf;

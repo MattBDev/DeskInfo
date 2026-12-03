@@ -1,4 +1,8 @@
-//! The few Win32 calls windows-reactor doesn't wrap: file dialogs, clipboard, Run key.
+//! # Direct Windows calls
+//!
+//! The few things windows-reactor doesn't do for us: file dialogs, copying to the clipboard, and
+//! reading the "run at logon" registry value. Everything else in the settings app is either a
+//! reactor control or a call to DeskInfo.exe (`cli.rs`).
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Com::*;
@@ -35,6 +39,10 @@ pub fn pick_file(
                 .cast()
                 .ok()?
         };
+        // The dialog wants an array of C structs holding *pointers* to the filter strings. So
+        // the strings must live somewhere first (`strings`), and the structs point into them.
+        // `strings` must stay alive until the dialog has been shown, which it does: both live
+        // until the end of this function.
         let strings: Vec<(HSTRING, HSTRING)> = filters
             .iter()
             .map(|(n, p)| (HSTRING::from(*n), HSTRING::from(*p)))
@@ -69,6 +77,7 @@ pub fn pick_file(
         }
         dlg.Show(None).ok()?;
         let item = dlg.GetResult().ok()?;
+        // Windows allocates the path text; we copy it and must free Windows' copy ourselves.
         let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
         let s = p.to_string().ok();
         CoTaskMemFree(Some(p.0 as *const _));
@@ -76,6 +85,12 @@ pub fn pick_file(
     }
 }
 
+/// Puts `text` on the clipboard. Returns false if the clipboard was busy.
+///
+/// The clipboard API is old (Windows 3.x era) and wants the text in a block of "global" memory:
+/// allocate it, *lock* it to get a pointer, copy the UTF-16 characters (with the terminating 0)
+/// into it, unlock it, and hand it over. After `SetClipboardData` succeeds, the memory belongs
+/// to the clipboard, so we must not free it.
 pub fn copy_text(text: &str) -> bool {
     let w: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     unsafe {
@@ -99,6 +114,8 @@ pub fn copy_text(text: &str) -> bool {
 
 /// The command line DeskInfo registered to run at logon, if any.
 pub fn run_key() -> Option<String> {
+    // Same two-step as in the engine's `win::reg_value`: ask for the size, then read into a
+    // buffer that big. `size` is in bytes; each UTF-16 character is 2 bytes.
     let sub = HSTRING::from(r"Software\Microsoft\Windows\CurrentVersion\Run");
     let name = HSTRING::from("DeskInfo");
     unsafe {

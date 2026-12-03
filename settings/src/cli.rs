@@ -1,10 +1,15 @@
-//! Everything that touches the system goes through DeskInfo.exe, so there's one code path for
-//! rendering, wallpaper changes and install/uninstall.
+//! # Asking DeskInfo.exe to do things
+//!
+//! The settings app never draws wallpapers or changes system settings itself. It runs
+//! `DeskInfo.exe` with the right command-line flags (`--preview`, `--install`, `--fonts`...)
+//! and reads its output, like calling another program with Java's `ProcessBuilder`. That way
+//! there is exactly one piece of code that does each job, and the settings app stays small.
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// A process-creation flag: don't open a console window for DeskInfo.exe.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn exe_dir() -> PathBuf {

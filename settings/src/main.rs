@@ -1,4 +1,15 @@
-//! DeskInfo settings: a WinUI 3 app built with windows-reactor (Rust). See docs/NOTES.md.
+//! # DeskInfo Settings
+//!
+//! The settings app: a WinUI 3 window (the same controls as Windows 11's own Settings app), built
+//! in Rust with the *windows-reactor* library. It edits `config.json` and shows a live preview.
+//!
+//! - `app/`: the main settings window (start reading at `app/mod.rs`)
+//! - `info.rs`: the small "current values" window (`--info`)
+//! - `cli.rs`: runs DeskInfo.exe for anything that touches the system
+//! - `native.rs`: file dialogs, clipboard and registry
+//! - `config`: the engine's `config.rs`, shared so both programs agree on the file format
+//!
+//! See `docs/guide/06-settings-app.md`.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
