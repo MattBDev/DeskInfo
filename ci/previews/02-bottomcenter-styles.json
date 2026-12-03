@@ -1,0 +1,27 @@
+{
+  "position": "BottomCenter",
+  "title": "{ComputerName}",
+  "titleAlign": "Center",
+  "background": { "mode": "Image", "image": "%DESKINFO_TEST_IMAGE%", "imagePosition": "Fill" },
+  "textWidthLimit": 420,
+  "lines": [
+    { "label": "User", "value": "{Domain}\\{UserName}" },
+    { "label": "OS", "value": "{OS} {OSVersion}", "style": { "color": "#FFFFD166", "bold": true } },
+    { "type": "Separator" },
+    { "label": "IP", "value": "{IPv4}", "maxValues": 1, "style": { "fontSize": 14, "font": "Consolas" } },
+    { "label": "Network", "value": "{NetworkType} – {NetworkSpeed}" },
+    { "label": "Card", "value": "{NetworkCard}", "style": { "italic": true } },
+    { "label": "DHCP", "value": "{DhcpServer}" },
+    { "type": "Spacer" },
+    { "label": "Centered", "value": "Support: call x4357", "style": { "align": "Center", "underline": true } },
+    { "label": "Right", "value": "{SystemType} · {Architecture}", "style": { "align": "Right" } },
+    { "label": "Long", "value": "This value is deliberately far too long so it has to be trimmed with an ellipsis at the width limit" },
+    { "label": "Volumes", "value": "{Volumes}" },
+    { "label": "Machine domain", "value": "{MachineDomain}" },
+    { "label": "Custom env", "value": "{env:DESKINFO_TEST_VALUE}" },
+    { "label": "Custom file", "value": "{file:%DESKINFO_TEST_TEXT%}" },
+    { "label": "Script", "value": "{script:%DESKINFO_TEST_SCRIPT%}" },
+    { "label": "WMI query", "value": "{wmiq:SELECT Caption FROM Win32_OperatingSystem}" },
+    { "label": "Unknown", "value": "{NoSuchToken}" }
+  ]
+}

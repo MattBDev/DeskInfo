@@ -1,0 +1,6 @@
+{
+  "position": "BottomRight",
+  "fontSize": 9,
+  "wallpaperOverride": "%DESKINFO_TEST_IMAGE%",
+  "lines": [ { "label": "Host", "value": "{ComputerName}" }, { "label": "IP", "value": "{IPv4}" } ]
+}

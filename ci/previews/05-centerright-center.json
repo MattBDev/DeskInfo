@@ -1,0 +1,6 @@
+{
+  "position": "CenterRight",
+  "font": "Georgia",
+  "valueBold": false,
+  "background": { "mode": "Image", "image": "%DESKINFO_TEST_IMAGE%", "imagePosition": "Center", "color": "#FF203040" }
+}

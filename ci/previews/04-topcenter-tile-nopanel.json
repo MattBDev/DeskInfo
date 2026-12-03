@@ -1,0 +1,6 @@
+{
+  "position": "TopCenter",
+  "panelColor": "#00000000",
+  "textShadow": true,
+  "background": { "mode": "Image", "image": "%DESKINFO_TEST_IMAGE%", "imagePosition": "Tile" }
+}

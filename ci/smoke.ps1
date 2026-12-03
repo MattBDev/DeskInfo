@@ -1,0 +1,142 @@
+# Smoke tests for DeskInfo.exe on a Windows runner.
+# Usage: pwsh ci/smoke.ps1 -Exe path\to\DeskInfo.exe -Out artifacts-dir
+param(
+    [Parameter(Mandatory)] [string] $Exe,
+    [Parameter(Mandatory)] [string] $Out
+)
+$ErrorActionPreference = 'Stop'
+$Exe = (Resolve-Path $Exe).Path
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
+$work = Join-Path $env:RUNNER_TEMP 'deskinfo-smoke'
+New-Item -ItemType Directory -Force $work | Out-Null
+$failures = [System.Collections.Generic.List[string]]::new()
+$summary = [System.Collections.Generic.List[string]]::new()
+
+function Run([string] $arguments, [int] $timeoutSec = 60) {
+    $stdout = Join-Path $work 'stdout.txt'
+    $p = Start-Process -FilePath $Exe -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $stdout
+    if (-not $p.WaitForExit($timeoutSec * 1000)) { $p.Kill(); throw "Timed out: DeskInfo $arguments" }
+    $text = if (Test-Path $stdout) { Get-Content $stdout -Raw } else { '' }
+    return [pscustomobject]@{ Code = $p.ExitCode; Text = "$text".Trim() }
+}
+function Check([string] $name, [bool] $ok, [string] $detail = '') {
+    if ($ok) { $script:summary.Add("| ✅ | $name | $detail |") }
+    else { $script:summary.Add("| ❌ | $name | $detail |"); $script:failures.Add($name) }
+}
+
+# ---- test inputs
+Add-Type -AssemblyName System.Drawing
+$img = Join-Path $work 'test-wallpaper.jpg'
+$bmp = [System.Drawing.Bitmap]::new(1600, 900)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$brush = [System.Drawing.Drawing2D.LinearGradientBrush]::new([System.Drawing.Point]::new(0, 0), [System.Drawing.Point]::new(1600, 900), [System.Drawing.Color]::FromArgb(255, 30, 80, 160), [System.Drawing.Color]::FromArgb(255, 220, 120, 60))
+$g.FillRectangle($brush, 0, 0, 1600, 900)
+$pen = [System.Drawing.Pen]::new([System.Drawing.Color]::White, 6)
+$g.DrawEllipse($pen, 600, 250, 400, 400)
+$g.DrawRectangle($pen, 3, 3, 1594, 894)
+$g.Dispose(); $bmp.Save($img, [System.Drawing.Imaging.ImageFormat]::Jpeg); $bmp.Dispose()
+$env:DESKINFO_TEST_IMAGE = $img
+$env:DESKINFO_TEST_VALUE = 'hello from an environment variable'
+$txt = Join-Path $work 'asset.txt'; Set-Content $txt 'Asset tag 12345'
+$env:DESKINFO_TEST_TEXT = $txt
+$ps1 = Join-Path $work 'script.ps1'; Set-Content $ps1 'Write-Output "Script says hi"'
+$env:DESKINFO_TEST_SCRIPT = $ps1
+
+# ---- CLI
+$r = Run '--version'
+Check 'version' ($r.Code -eq 0 -and $r.Text -match '^DeskInfo 2\.') $r.Text
+
+$r = Run '--tokens --json'
+$tok = $r.Text | ConvertFrom-Json
+Check 'tokens --json' ($tok.tokens.name -contains 'DhcpServer' -and $tok.custom.Count -ge 8) "$($tok.tokens.Count) built-in, $($tok.custom.Count) custom"
+
+$r = Run "--info-json --config `"$PSScriptRoot\previews\02-bottomcenter-styles.json`""
+$info = $r.Text | ConvertFrom-Json
+Set-Content (Join-Path $Out 'info.json') $r.Text
+$get = { param($l) ($info.rows | Where-Object label -eq $l | Select-Object -First 1).value }
+Check 'info-json title' ($info.title -eq $env:COMPUTERNAME) $info.title
+Check 'env token' ((& $get 'Custom env') -eq $env:DESKINFO_TEST_VALUE) (& $get 'Custom env')
+Check 'file token' ((& $get 'Custom file') -eq 'Asset tag 12345') (& $get 'Custom file')
+Check 'script token' ((& $get 'Script') -eq 'Script says hi') (& $get 'Script')
+Check 'wmiq token' ((& $get 'WMI query') -match 'Windows') (& $get 'WMI query')
+Check 'unknown token visible' ((& $get 'Unknown') -eq '{NoSuchToken}') (& $get 'Unknown')
+Check 'maxValues' (-not ((& $get 'IP') -match "`n")) (& $get 'IP')
+Check 'separator/spacer rows' (($info.rows.type -contains 'Separator') -and ($info.rows.type -contains 'Spacer')) ''
+foreach ($t in 'IPv4', 'DNS', 'Gateway', 'MAC', 'CPU', 'Memory', 'Disks', 'OS', 'OSVersion', 'BootTime', 'Uptime', 'Serial', 'Manufacturer', 'Model', 'MachineDomain', 'SystemType', 'NetworkCard', 'NetworkSpeed', 'NetworkType', 'DhcpServer', 'Volumes') {
+    $cfg = Join-Path $work "tok-$t.json"
+    Set-Content $cfg ('{"title":"","hideEmptyLines":false,"lines":[{"label":"x","value":"{' + $t + '}"}]}')
+    $v = ((Run "--info-json --config `"$cfg`"").Text | ConvertFrom-Json).rows[0].value
+    $summary.Add("| ℹ️ | ``{$t}`` | $($v -replace "`n", '<br>') |")
+}
+
+$r = Run '--fonts'
+Check 'fonts' ($r.Text -split "`r?`n" -contains 'Segoe UI') "$(($r.Text -split "`r?`n").Count) families"
+
+# ---- previews (synthetic displays, so they don't depend on the runner's screen)
+$previews = Join-Path $Out 'previews'
+New-Item -ItemType Directory -Force $previews | Out-Null
+foreach ($cfg in Get-ChildItem "$PSScriptRoot\previews\*.json") {
+    foreach ($size in @(@{ s = '1920x1080'; d = 96 }, @{ s = '3840x2160'; d = 144 })) {
+        $png = Join-Path $previews "$($cfg.BaseName)-$($size.s)@$($size.d).png"
+        $r = Run "--preview --out `"$png`" --size $($size.s) --dpi $($size.d) --config `"$($cfg.FullName)`""
+        $ok = $r.Code -eq 0 -and (Test-Path $png) -and (Get-Item $png).Length -gt 20000
+        Check "preview $($cfg.BaseName) $($size.s)@$($size.d)" $ok ''
+    }
+}
+
+# ---- export
+$csv = Join-Path $work 'inventory.csv'
+$ecfg = Join-Path $work 'export.json'
+Set-Content $ecfg ('{"export":{"enabled":true,"path":"' + ($csv -replace '\\', '\\') + '","format":"Csv","mode":"Append"}}')
+Run "--export --config `"$ecfg`"" | Out-Null
+Run "--export --config `"$ecfg`"" | Out-Null
+$lines = if (Test-Path $csv) { @(Get-Content $csv) } else { @() }
+Check 'CSV export append' ($lines.Count -eq 3 -and $lines[0] -like 'Timestamp,ComputerName,*') "$($lines.Count) lines"
+if (Test-Path $csv) { Copy-Item $csv $Out }
+
+# ---- real run on the runner's desktop
+$r = Run ''
+$rendered = @(Get-ChildItem "$env:LOCALAPPDATA\DeskInfo\rendered\*.png" -ErrorAction SilentlyContinue)
+Check 'apply to desktop' ($r.Code -eq 0 -and $rendered.Count -ge 1) "$($rendered.Count) monitor image(s)"
+$rendered | Copy-Item -Destination $Out -ErrorAction SilentlyContinue
+try {
+    Add-Type -AssemblyName System.Windows.Forms
+    $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $shot = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+    $sg = [System.Drawing.Graphics]::FromImage($shot)
+    $sg.CopyFromScreen($b.Left, $b.Top, 0, 0, $shot.Size)
+    $shot.Save((Join-Path $Out 'desktop-after-apply.png')); $sg.Dispose(); $shot.Dispose()
+} catch { $summary.Add("| ℹ️ | desktop screenshot | $($_.Exception.Message) |") }
+
+# ---- watch mode: stays up, costs little, stops on request
+$w = Start-Process -FilePath $Exe -ArgumentList '--watch' -PassThru
+Start-Sleep -Seconds 8
+$w.Refresh()
+$alive = -not $w.HasExited
+if ($alive) {
+    $priv = [math]::Round($w.PrivateMemorySize64 / 1MB, 1)
+    $ws = [math]::Round($w.WorkingSet64 / 1MB, 1)
+    $cpu = [math]::Round($w.TotalProcessorTime.TotalSeconds, 2)
+    Start-Sleep -Seconds 10
+    $w.Refresh()
+    $idleCpu = [math]::Round($w.TotalProcessorTime.TotalSeconds - $cpu, 3)
+    Check 'watch: running' $true "private $priv MB, working set $ws MB, threads $($w.Threads.Count)"
+    Check 'watch: idle CPU over 10 s' ($idleCpu -lt 0.05) "$idleCpu s"
+    Run '--stop' | Out-Null
+    Check 'watch: --stop' ($w.WaitForExit(10000)) ''
+} else {
+    Check 'watch: running' $false "exited with $($w.ExitCode)"
+}
+
+$r = Run '--restore'
+Check 'restore' ($r.Code -eq 0) ''
+
+Copy-Item "$env:LOCALAPPDATA\DeskInfo\deskinfo.log" $Out -ErrorAction SilentlyContinue
+
+# ---- report
+$report = @('### DeskInfo engine smoke tests', '', '| | Test | Detail |', '|---|---|---|') + $summary
+$report -join "`n" | Out-File -Append -Encoding utf8 ($env:GITHUB_STEP_SUMMARY ?? (Join-Path $Out 'summary.md'))
+$report -join "`n" | Out-File -Encoding utf8 (Join-Path $Out 'summary.md')
+$report | ForEach-Object { Write-Host $_ }
+if ($failures.Count -gt 0) { throw "Failed: $($failures -join ', ')" }

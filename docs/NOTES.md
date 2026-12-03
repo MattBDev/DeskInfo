@@ -1,0 +1,50 @@
+# Design notes
+
+## Why MinGW is in the toolchain (and whether it's needed)
+
+**Short answer: it isn't needed to build, ship or use DeskInfo.** Only the development sandbox uses it.
+
+- Development of v2 happened in a Linux container, which can't run the MSVC linker.
+  To prove the Windows-only code (Win32, COM, Direct2D, WIC) compiles and links before every push,
+  the engine was cross-built there with `cargo build --target x86_64-pc-windows-gnu`. That target needs
+  the MinGW-w64 linker (`gcc-mingw-w64`).
+- Real builds use the **MSVC** targets (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`) on the
+  `windows-latest` GitHub Actions runner. Released binaries are MSVC builds. Nothing in the repo
+  references MinGW: no `.cargo/config.toml`, no build-script dependency, no CI step.
+- On a Windows PC with Rust installed you just run `cargo build --release` in `engine/`.
+- Drop it whenever you like. The only cost is losing the quick "does it link on Windows?" check
+  from Linux. `cargo check --target x86_64-pc-windows-msvc` still type-checks without a linker.
+
+## Can we use WinUI "Reactor" now that the engine is Rust?
+
+There are two different Reactors:
+
+| | `Microsoft.UI.Reactor` (C#) | `windows-reactor` (Rust, in microsoft/windows-rs) |
+|---|---|---|
+| Language | C# / .NET only | Rust |
+| Status | experimental | preview, public API may still change |
+| Runtime | .NET + Windows App SDK | Windows App Runtime (2.6.x in crate 0.101), self-contained via `windows-reactor-setup` |
+| Fits DeskInfo? | only if the settings app stays in C# | yes, settings app and engine in one language |
+
+The C# Reactor can't be used from the Rust engine. It would only be an option for a C# settings app,
+and being experimental, it doesn't add much over plain WinUI 3 XAML.
+
+The **Rust `windows-reactor`** crate does fit, and it's the better match for "lean like BgInfo":
+
+- **Pros:** no .NET runtime in the download. The settings app can link the engine's own `config`,
+  `render` and `sysinfo` modules directly, so the live preview is the exact renderer and there's no
+  JSON round-trip through `DeskInfo.exe`. One language and one toolchain. It has the controls the
+  settings pages need (NavigationView, ColorPicker, NumberBox, ComboBox, ToggleSwitch, RadioButtons,
+  ListView, Image, InfoBar, Expander, TitleBar) plus a tray (`notifyicon`) module.
+- **Cons / risks:** it's a preview, so expect API churn between versions. It uses `windows` 0.101 while
+  the engine uses 0.62, so the settings app has to live in its own crate (a Cargo workspace member)
+  until the engine moves up. It needs Rust ≥ 1.95. It ships no file-picker wrapper, so the
+  Open/Save-profile and choose-image dialogs call `IFileOpenDialog`/`IFileSaveDialog` (Win32 COM) directly.
+- **Self-contained folder / future MSIX:** both still work. The App Runtime is bundled next to the exe
+  (self-contained), and an MSIX can be added later and self-signed (see `winapp package` / `winapp cert`).
+
+**Decision:** the settings app is built with Rust `windows-reactor` (crate `settings/`,
+`DeskInfo.Settings.exe`, shipped in the `Settings\` folder next to `DeskInfo.exe`). That drops the
+.NET 11 dependency. If the preview crate turns out to be blocking, the fallback is the C# WinUI 3
+app on .NET 11 (supported until 2028-11-14), which talks to the engine through `--preview`,
+`--tokens --json` and `--info-json`. Those CLI commands stay in place for that reason.

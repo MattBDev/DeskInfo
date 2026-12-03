@@ -1,0 +1,396 @@
+//! `--watch`: stay resident with one thread and no polling. A hidden top-level window receives the
+//! broadcasts we care about; the thread sleeps in MsgWaitForMultipleObjects between events.
+//!
+//! Redraw triggers: display change (dock/undock, resolution, DPI, rotation), wallpaper change by the
+//! user, session unlock/reconnect, resume from sleep, IP address change, config file saved, and an
+//! optional refresh timer. Bursts are debounced to one redraw 2 s after things go quiet.
+
+use crate::win::{self, Paths, h, log};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::time::SystemTime;
+use windows::Win32::Foundation::*;
+use windows::Win32::NetworkManagement::IpHelper::{CancelIPChangeNotify, NotifyAddrChange};
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::IO::OVERLAPPED;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows_core::{PCWSTR, w};
+
+pub const QUIT_EVENT: &str = r"Local\DeskInfo.Quit";
+const MUTEX: &str = r"Local\DeskInfo.Watch";
+
+const TIMER_DEBOUNCE: usize = 1;
+const TIMER_REFRESH: usize = 2;
+const WM_TRAY: u32 = WM_APP + 1;
+
+const R_DISPLAY: u32 = 1;
+const R_NETWORK: u32 = 2;
+const R_SESSION: u32 = 4;
+const R_WALLPAPER: u32 = 8;
+const R_TIMER: u32 = 16;
+const R_CONFIG: u32 = 32;
+const R_MANUAL: u32 = 64;
+
+const ID_INFO: usize = 1;
+const ID_REFRESH: usize = 2;
+const ID_SETTINGS: usize = 3;
+const ID_RESTORE_EXIT: usize = 4;
+const ID_EXIT: usize = 5;
+
+struct Watch {
+    cfg_path: PathBuf,
+    pending: u32,
+    tray: bool,
+    taskbar_created: u32,
+    quit: bool,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<Watch>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Watch) -> R) -> Option<R> {
+    STATE.with(|s| s.borrow_mut().as_mut().map(f))
+}
+
+pub fn signal_quit() {
+    unsafe {
+        if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, &h(QUIT_EVENT)) {
+            let _ = SetEvent(ev);
+            let _ = CloseHandle(ev);
+        }
+    }
+}
+
+pub fn run(cfg_path: PathBuf) -> i32 {
+    unsafe {
+        let Ok(mutex) = CreateMutexW(None, true, &h(MUTEX)) else {
+            return 1;
+        };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            log("Watcher already running; exiting.");
+            return 0;
+        }
+        let Ok(quit) = CreateEventW(None, true, false, &h(QUIT_EVENT)) else {
+            return 1;
+        };
+        let _ = ResetEvent(quit);
+
+        let hinst: HINSTANCE = GetModuleHandleW(None).map(|m| m.into()).unwrap_or_default();
+        let class = w!("DeskInfoWatch");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinst,
+            lpszClassName: class,
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+        // A real (hidden) top-level window: message-only windows don't get broadcast messages.
+        let Ok(hwnd) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class,
+            w!("DeskInfo"),
+            WS_OVERLAPPED,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(hinst),
+            None,
+        ) else {
+            return 1;
+        };
+        let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+
+        let cfg = crate::load_config(&cfg_path);
+        STATE.with(|s| {
+            *s.borrow_mut() = Some(Watch {
+                cfg_path: cfg_path.clone(),
+                pending: 0,
+                tray: cfg.tray_icon,
+                taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+                quit: false,
+            })
+        });
+        if cfg.tray_icon {
+            tray_add(hwnd);
+        }
+        if cfg.refresh_minutes > 0 {
+            SetTimer(Some(hwnd), TIMER_REFRESH, cfg.refresh_minutes.saturating_mul(60_000), None);
+        }
+
+        // IP address changes, via an overlapped NotifyAddrChange on an event we can wait on.
+        let addr_event = CreateEventW(None, false, false, PCWSTR::null()).unwrap_or_default();
+        let ov = OVERLAPPED {
+            hEvent: addr_event,
+            ..Default::default()
+        };
+        let mut ignored = HANDLE::default();
+        NotifyAddrChange(&mut ignored, &ov);
+
+        // Config file saves: watch the folder, then compare the file's timestamp.
+        let cfg_dir = cfg_path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        let _ = std::fs::create_dir_all(&cfg_dir);
+        let dir_change = FindFirstChangeNotificationW(
+            &h(&cfg_dir.to_string_lossy()),
+            false,
+            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE,
+        )
+        .unwrap_or(INVALID_HANDLE_VALUE);
+        let mtime = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let mut cfg_stamp: Option<SystemTime> = mtime(&cfg_path);
+
+        log("Watcher started.");
+        render(R_MANUAL);
+
+        let mut handles = vec![quit, addr_event];
+        if dir_change != INVALID_HANDLE_VALUE {
+            handles.push(dir_change);
+        }
+        loop {
+            let r = MsgWaitForMultipleObjects(Some(&handles), false, INFINITE, QS_ALLINPUT).0;
+            match r {
+                0 => break, // quit event
+                1 => {
+                    raise(hwnd, R_NETWORK);
+                    NotifyAddrChange(&mut ignored, &ov);
+                }
+                2 if handles.len() > 2 => {
+                    let _ = FindNextChangeNotification(dir_change);
+                    let now = mtime(&cfg_path);
+                    if now != cfg_stamp {
+                        cfg_stamp = now;
+                        raise(hwnd, R_CONFIG);
+                    }
+                }
+                _ => {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                    if with(|w| w.quit).unwrap_or(false) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        tray_remove(hwnd);
+        let _ = CancelIPChangeNotify(&ov);
+        if dir_change != INVALID_HANDLE_VALUE {
+            let _ = FindCloseChangeNotification(dir_change);
+        }
+        let _ = DestroyWindow(hwnd);
+        let _ = CloseHandle(addr_event);
+        let _ = CloseHandle(quit);
+        let _ = CloseHandle(mutex);
+        log("Watcher stopped.");
+        0
+    }
+}
+
+fn raise(hwnd: HWND, reason: u32) {
+    with(|w| w.pending |= reason);
+    // Re-arming the same timer id restarts it: that's the debounce.
+    unsafe { SetTimer(Some(hwnd), TIMER_DEBOUNCE, 2000, None) };
+}
+
+fn render(reason: u32) {
+    let Some(cfg_path) = with(|w| w.cfg_path.clone()) else {
+        return;
+    };
+    // Setting the wallpaper ourselves also broadcasts a wallpaper change. Only act on one if a monitor
+    // now shows something we didn't put there – otherwise we'd redraw forever.
+    if reason == R_WALLPAPER && !crate::engine::has_foreign_wallpaper() {
+        return;
+    }
+    let names = [
+        (R_DISPLAY, "display"),
+        (R_NETWORK, "network"),
+        (R_SESSION, "session"),
+        (R_WALLPAPER, "wallpaper"),
+        (R_TIMER, "timer"),
+        (R_CONFIG, "config"),
+        (R_MANUAL, "manual"),
+    ];
+    let why: Vec<&str> = names.iter().filter(|(b, _)| reason & b != 0).map(|(_, n)| *n).collect();
+    log(&format!("Redraw: {}", why.join(", ")));
+    let cfg = crate::load_config(&cfg_path);
+    if let Err(e) = crate::render_and_export(&cfg, false) {
+        log(&format!("Render failed: {e}"));
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_DISPLAYCHANGE => raise(hwnd, R_DISPLAY),
+            WM_SETTINGCHANGE => {
+                if wp.0 as u32 == SPI_SETDESKWALLPAPER.0 {
+                    raise(hwnd, R_WALLPAPER);
+                } else if wp.0 as u32 == SPI_SETWORKAREA.0 {
+                    raise(hwnd, R_DISPLAY); // taskbar moved/resized
+                }
+            }
+            WM_WTSSESSION_CHANGE => {
+                // WTS_CONSOLE_CONNECT=1, WTS_REMOTE_CONNECT=3, WTS_SESSION_UNLOCK=8
+                if matches!(wp.0, 1 | 3 | 8) {
+                    raise(hwnd, R_SESSION);
+                }
+            }
+            WM_POWERBROADCAST => {
+                if wp.0 == 0x12 {
+                    raise(hwnd, R_SESSION); // PBT_APMRESUMEAUTOMATIC
+                }
+            }
+            WM_TIMER => {
+                if wp.0 == TIMER_DEBOUNCE {
+                    let _ = KillTimer(Some(hwnd), TIMER_DEBOUNCE);
+                    let reason = with(|w| std::mem::take(&mut w.pending)).unwrap_or(0);
+                    render(reason);
+                    // The config (tray / refresh interval) may have changed.
+                    if reason & R_CONFIG != 0 {
+                        apply_config_change(hwnd);
+                    }
+                } else if wp.0 == TIMER_REFRESH {
+                    raise(hwnd, R_TIMER);
+                }
+            }
+            WM_TRAY => {
+                let ev = (lp.0 & 0xFFFF) as u32;
+                if ev == WM_LBUTTONDBLCLK {
+                    menu_command(hwnd, ID_INFO);
+                } else if ev == WM_RBUTTONUP || ev == WM_LBUTTONUP || ev == WM_CONTEXTMENU {
+                    show_menu(hwnd);
+                }
+            }
+            WM_COMMAND => menu_command(hwnd, wp.0 & 0xFFFF),
+            _ => {
+                if msg != 0 && Some(msg) == with(|w| w.taskbar_created) && with(|w| w.tray).unwrap_or(false) {
+                    tray_add(hwnd); // Explorer restarted
+                }
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
+        }
+        LRESULT(0)
+    }
+}
+
+fn apply_config_change(hwnd: HWND) {
+    let Some(path) = with(|w| w.cfg_path.clone()) else {
+        return;
+    };
+    let cfg = crate::load_config(&path);
+    let was = with(|w| std::mem::replace(&mut w.tray, cfg.tray_icon)).unwrap_or(false);
+    match (was, cfg.tray_icon) {
+        (false, true) => tray_add(hwnd),
+        (true, false) => tray_remove(hwnd),
+        _ => {}
+    }
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TIMER_REFRESH);
+        if cfg.refresh_minutes > 0 {
+            SetTimer(Some(hwnd), TIMER_REFRESH, cfg.refresh_minutes.saturating_mul(60_000), None);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- tray
+
+fn tip_text() -> String {
+    use crate::template::Source;
+    let mut si = crate::sysinfo::SysInfo::new(true);
+    let name = si.get("ComputerName").unwrap_or_default();
+    let ip = si.get("IPv4").unwrap_or_default();
+    let ip = ip.lines().next().unwrap_or("").split(" (").next().unwrap_or("").to_string();
+    if ip.is_empty() {
+        format!("DeskInfo – {name}")
+    } else {
+        format!("DeskInfo – {name}\n{ip}")
+    }
+}
+
+fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
+    let mut d = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        ..Default::default()
+    };
+    d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    d.uCallbackMessage = WM_TRAY;
+    unsafe {
+        let hinst: HINSTANCE = GetModuleHandleW(None).map(|m| m.into()).unwrap_or_default();
+        // Icon resource 1 if the exe has one, otherwise the standard "information" icon.
+        d.hIcon = LoadIconW(Some(hinst), PCWSTR(1 as *const u16))
+            .or_else(|_| LoadIconW(None, IDI_INFORMATION))
+            .unwrap_or_default();
+    }
+    let tip: Vec<u16> = tip_text().encode_utf16().take(127).collect();
+    d.szTip[..tip.len()].copy_from_slice(&tip);
+    d
+}
+
+fn tray_add(hwnd: HWND) {
+    unsafe {
+        let mut d = tray_data(hwnd);
+        let _ = Shell_NotifyIconW(NIM_ADD, &d);
+        d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        let _ = Shell_NotifyIconW(NIM_SETVERSION, &d);
+    }
+}
+
+fn tray_remove(hwnd: HWND) {
+    unsafe {
+        let d = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 1,
+            ..Default::default()
+        };
+        let _ = Shell_NotifyIconW(NIM_DELETE, &d);
+    }
+}
+
+fn show_menu(hwnd: HWND) {
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let _ = AppendMenuW(m, MF_STRING, ID_INFO, w!("Show info"));
+        let _ = AppendMenuW(m, MF_STRING, ID_REFRESH, w!("Refresh now"));
+        let _ = AppendMenuW(m, MF_STRING, ID_SETTINGS, w!("Settings…"));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(m, MF_STRING, ID_EXIT, w!("Stop watching"));
+        let _ = AppendMenuW(m, MF_STRING, ID_RESTORE_EXIT, w!("Restore wallpaper and stop"));
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        // Required so the menu closes when the user clicks elsewhere.
+        let _ = SetForegroundWindow(hwnd);
+        let _ = TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, None, hwnd, None);
+        let _ = DestroyMenu(m);
+    }
+}
+
+fn menu_command(hwnd: HWND, id: usize) {
+    match id {
+        ID_INFO => crate::show_info_window(&with(|w| w.cfg_path.clone()).unwrap_or_else(Paths::default_config)),
+        ID_REFRESH => raise(hwnd, R_MANUAL),
+        ID_SETTINGS => crate::open_settings(&with(|w| w.cfg_path.clone()).unwrap_or_else(Paths::default_config)),
+        ID_EXIT => {
+            with(|w| w.quit = true);
+        }
+        ID_RESTORE_EXIT => {
+            if let Err(e) = crate::engine::restore() {
+                win::log(&format!("Restore failed: {e}"));
+            }
+            with(|w| w.quit = true);
+        }
+        _ => {}
+    }
+}

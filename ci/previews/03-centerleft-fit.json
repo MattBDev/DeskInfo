@@ -1,0 +1,5 @@
+{
+  "position": "CenterLeft",
+  "panelColor": "#CC0B3D2E",
+  "background": { "mode": "Image", "image": "%DESKINFO_TEST_IMAGE%", "imagePosition": "Fit", "color": "#FF402020" }
+}
