@@ -1,0 +1,65 @@
+# Glossary
+
+One line each. The chapter in brackets explains it more fully.
+
+| Term | Meaning |
+|---|---|
+| **Borrow** (`&x`, `&mut x`) | Using a value without owning it; Rust checks it can't outlive the owner. [2] |
+| **BSTR** | COM's string type: UTF-16 with its length stored in front. [3] |
+| **Callback** | A function you hand over for someone else to call later, like a Java listener. [4] |
+| **`cbSize`** | "Count of bytes": a struct's first field, set to its own size so Windows knows its version. [3] |
+| **CI** | Continuous integration: every push is built and tested automatically. [7] |
+| **Clippy** | Rust's linter. [7] |
+| **Closure** | An anonymous function that can use variables from around it; Rust's lambda. [2] |
+| **COM** | Component Object Model: how Windows hands out objects through interfaces. [4] |
+| **Crate** | A Rust package (like a Maven artifact or a pip package). `engine` and `settings` are crates. |
+| **Debounce** | Wait until events stop arriving for a while, then act once. [5] |
+| **Delay-load** | Load a DLL the first time it's used instead of at program start. [4] |
+| **Dereference** (`*p`) | Follow a pointer to the value it points to. [3] |
+| **DIP** | Device-independent pixel: a pixel at 100 % scaling (96 DPI). [4] |
+| **DirectWrite / Direct2D** | Windows' text and 2D drawing libraries. [4] |
+| **DLL** | A file of shared code loaded into programs, like a `.jar`. [4] |
+| **DPI** | Dots per inch: how dense a screen's pixels are. 96 = 100 % scaling. [4] |
+| **Enum (Rust)** | A type that's one of several cases, each of which can carry data. [2] |
+| **Event (Windows)** | A handle that's signalled or not; threads can sleep until it's signalled. [4] |
+| **Event loop / message loop** | Wait for something to happen, handle it, repeat. [4] |
+| **FILETIME** | Time as 100-nanosecond steps since 1601, in two 32-bit halves. (`win.rs`) |
+| **Handle** | An opaque number standing for something Windows opened for you (`HWND`, `HKEY`...). [4] |
+| **HSTRING** | A Windows string that Rust frees automatically; made with `to_hstring`. [3] |
+| **`impl`** | A block of methods for a type, or the implementation of a trait for it. [2] |
+| **Lifetime** (`'a`) | A label saying how long a borrowed reference must stay valid. [2] |
+| **Linked list** | Items each holding a pointer to the next; Windows uses them for adapter lists. [3] |
+| **`match`** | A `switch` that must handle every case. [2] |
+| **Message (Windows)** | A notification sent to a window, like `WM_DISPLAYCHANGE`. [4] |
+| **Message (settings app)** | A `Msg` value a control sends when the user does something. [6] |
+| **Module** | A Rust file or folder of code, with its own private items. [2] |
+| **`Option<T>`** | `Some(value)` or `None`: Rust's replacement for null. [2] |
+| **Out parameter** | A struct you pass by address for a function to fill in. [3] |
+| **Ownership** | Each value has one owner and is freed when the owner goes away. [2] |
+| **Pointer** | A memory address; a Java reference you can see. [3] |
+| **Process** | A running program with its own memory. [4] |
+| **`PWSTR` / `PCWSTR`** | Pointer to a UTF-16 string ending in 0 (the C one is read-only). [3] |
+| **Registry** | Windows' settings database of keys and values. [4] |
+| **`Result<T, E>`** | `Ok(value)` or `Err(error)`: Rust's replacement for exceptions. [2] |
+| **Slice** (`&str`, `&[T]`) | A borrowed view into part of a string or list. [2] |
+| **Smoke test** | A quick end-to-end run of the real program to check nothing is badly broken. [7] |
+| **Struct** | A named bundle of fields. [2], [3] |
+| **SYSTEMTIME** | A date and time as separate year/month/day/... fields. (`win.rs`) |
+| **Thread** | One line of execution inside a process. [4] |
+| **Token** | A `{Name}` in a line's value that's replaced with real information. [5] |
+| **Trait** | Rust's interface. [2] |
+| **Union** | Several fields sharing the same memory, with a tag saying which is valid. [3] |
+| **`unsafe`** | A block where Rust lets you call C and use raw pointers, on your promise it's correct. [2] |
+| **UTF-16 / "wide"** | Text with 2 bytes per (most) characters; what Windows uses. [3] |
+| **Vec** | A growable list, like `ArrayList`. [2] |
+| **WIC** | Windows Imaging Component: reads and writes image files. [4] |
+| **Window procedure** | The function that handles a window's messages. [4] |
+| **WMI** | A database about the computer's hardware, queried with SQL-like WQL. [4] |
+| **Work area** | The screen minus the taskbar. [4] |
+
+[2]: 02-rust-for-java-and-python.md
+[3]: 03-pointers-strings-structs.md
+[4]: 04-windows-concepts.md
+[5]: 05-one-redraw-step-by-step.md
+[6]: 06-settings-app.md
+[7]: 07-tests-and-ci.md

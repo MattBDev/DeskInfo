@@ -1,0 +1,62 @@
+# Understanding DeskInfo: a guide for students
+
+This guide is for someone in a second programming course: you're comfortable with Java or
+Python, you met C or C++ a while ago, and pointers, C strings and structs never quite clicked.
+You don't need to know Rust or Windows programming. Each chapter explains the ideas, then points
+you at the real code that uses them.
+
+## What DeskInfo does
+
+DeskInfo writes information about your computer (its name, IP address, Windows version, free disk
+space...) onto your desktop wallpaper. IT departments use this kind of tool so that anyone looking
+at a screen, or at a screenshot in a support ticket, can see which machine it is.
+
+Microsoft's classic tool for this is **BgInfo**. BgInfo has a well-known problem: it makes *one*
+image for all your monitors. Plug a laptop into a dock and the monitors change size, but the
+image doesn't, so Windows tiles it or squashes it and the desktop looks broken until BgInfo runs
+again. DeskInfo makes **one image per monitor, at that monitor's exact size**, and redraws
+automatically when monitors change.
+
+## The three pieces
+
+```mermaid
+flowchart LR
+    S["DeskInfoSettings.exe<br/>(settings window)"] -- "edits" --> C[(config.json)]
+    S -- "runs with --preview,<br/>--install, --fonts ..." --> E
+    W["DeskInfo.exe --watch<br/>(watcher, always running)"] -- "starts on every change" --> R["DeskInfo.exe --redraw<br/>(draws, then exits)"]
+    R -- "reads" --> C
+    R -- "sets" --> D[["Desktop wallpaper"]]
+    E["DeskInfo.exe<br/>(one-off commands)"] -- "reads" --> C
+```
+
+## Map of the repository
+
+| Folder | What's in it |
+|---|---|
+| `engine/` | `DeskInfo.exe`: collects the information, draws the images, sets the wallpaper, and watches for changes. About 4,000 lines of Rust. |
+| `settings/` | `DeskInfoSettings.exe`: the settings window with a live preview. About 1,800 lines of Rust. |
+| `ci/` | Test scripts that GitHub runs on a real Windows machine after every change. |
+| `.github/workflows/` | The instructions for those automatic builds and tests. |
+| `docs/` | This guide, plus reference pages and design notes. |
+
+## Reading order
+
+1. [The big picture](01-big-picture.md): which program does what, and which files it keeps.
+2. [Rust for Java and Python programmers](02-rust-for-java-and-python.md): only the parts this project uses.
+3. [Pointers, strings and structs, gently](03-pointers-strings-structs.md): the C ideas you need, with Java comparisons.
+4. [Windows concepts](04-windows-concepts.md): windows and messages, handles, DLLs, COM, the registry, WMI.
+5. [One redraw, step by step](05-one-redraw-step-by-step.md): follow a dock event through the code.
+6. [The settings app](06-settings-app.md): state, messages, update, view.
+7. [Tests and CI](07-tests-and-ci.md): how changes are checked.
+8. [Exercises](08-exercises.md): changes to try, with hints.
+
+Look up unfamiliar words in the [glossary](glossary.md).
+
+## Where to start in the code
+
+- [`engine/src/main.rs`](../../engine/src/main.rs): 70 lines. Every file in the engine is listed there.
+- [`engine/src/commands.rs`](../../engine/src/commands.rs): one `match` with one arm per command. It's the table of contents of the program.
+- [`engine/src/engine.rs`](../../engine/src/engine.rs): the heart. `apply` lists the steps of a redraw.
+
+Every source file starts with a comment that says what it does and which chapter explains its
+ideas. Comments marked `SAFETY:` explain in plain words what an `unsafe` block is doing.

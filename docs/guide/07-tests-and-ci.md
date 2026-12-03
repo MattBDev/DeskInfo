@@ -1,0 +1,91 @@
+# 7. Tests and CI
+
+## Unit tests
+
+Rust unit tests live at the bottom of the file they test, in a `mod tests` marked
+`#[cfg(test)]` (only compiled when testing). Each `#[test]` function is a test, like a JUnit
+`@Test` method, and `assert_eq!(actual, expected)` is `assertEquals`.
+
+```rust
+#[test]
+fn unknown_token_stays_visible() {
+    assert_eq!(expand("{Nope}", &mut src()), "{Nope}");
+}
+```
+
+`src()` makes a `Fake`: a tiny `Source` backed by a `HashMap`, so the test doesn't need Windows.
+
+The tested files contain no Windows calls, so the tests run on any computer:
+
+```bash
+cd engine
+cargo test
+```
+
+| File | What its tests check |
+|---|---|
+| [`cli.rs`](../../engine/src/cli.rs) | flags in any case, `/flag` style, which command wins, preview defaults |
+| [`config.rs`](../../engine/src/config.rs) | old version-1 files still load, colours, the nine positions |
+| [`template.rs`](../../engine/src/template.rs) | tokens, `{{` escapes, empty-token tidying, value limits |
+| [`layout.rs`](../../engine/src/layout.rs) | panel placement, Fill/Fit/Center/Stretch/Tile/Span maths |
+| [`export.rs`](../../engine/src/export.rs) | CSV escaping, appending and overwriting files |
+
+## Smoke tests
+
+The Windows parts can't run on Linux, so GitHub runs **smoke tests** on a real Windows machine
+after every push. "Smoke test" means "turn it on and check nothing catches fire": it doesn't
+check every detail, but it runs the real program end to end.
+
+[`ci/smoke.ps1`](../../ci/smoke.ps1) (PowerShell) checks that:
+
+- the commands answer (`--version`, `--tokens --json`, `--fonts`, `--info-json`);
+- custom fields work (`{env:...}`, `{file:...}`, `{script:...}`, `{wmiq:...}`), and an unknown
+  token stays visible;
+- previews render for each sample config in [`ci/previews/`](../../ci/previews/), at 1080p/96 DPI
+  and 4K/144 DPI;
+- the CSV inventory export appends rows;
+- applying the wallpaper to the desktop and restoring it both work;
+- the watcher starts, does its first redraw in a child process, uses almost no CPU when idle,
+  stays within 384 KB of an empty windowed program
+  ([`examples/floor.rs`](../../engine/examples/floor.rs)), loads no drawing or WMI libraries,
+  and stops on `--stop`.
+
+[`ci/settings-smoke.ps1`](../../ci/settings-smoke.ps1) opens the settings and info windows and
+takes screenshots.
+
+## CI: what runs on every push
+
+**CI** (continuous integration) means every change is built and tested automatically. The steps
+are in [`.github/workflows/build.yml`](../../.github/workflows/build.yml):
+
+```mermaid
+flowchart LR
+    P[git push] --> E["engine (x64, arm64)<br/>tests, clippy, build,<br/>smoke tests"]
+    P --> S["settings (x64, arm64)<br/>clippy, build"]
+    E --> K["package<br/>zip, screenshots,<br/>release on v* tags"]
+    S --> K
+```
+
+`clippy` is Rust's linter: it flags code that works but could be clearer or is probably a
+mistake. CI runs it with `-D warnings`, so any warning fails the build.
+
+## Running things yourself
+
+On Windows, with [Rust installed](https://rustup.rs):
+
+```bash
+cd engine
+cargo test
+cargo clippy -- -D warnings
+cargo build --release
+target\release\DeskInfo.exe --preview shots
+```
+
+On Linux or macOS you can run the unit tests, and check that the Windows code compiles:
+
+```bash
+rustup target add x86_64-pc-windows-gnu
+cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
+```
+
+Next: [Exercises](08-exercises.md).
