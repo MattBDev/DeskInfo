@@ -1373,7 +1373,7 @@ impl Settings {
                         .is_enabled(logon)
                         .on_toggled(ctx.callback(|v: bool| Msg::SetLogon(true, v)))
                         .into(),
-                    hint("Watching uses a single sleeping thread and a few MB of memory. It's what fixes the shrunken, tiled wallpaper after docking."),
+                    hint("Watching costs about 1.4 MB of memory and no CPU while idle; each redraw runs in a separate short-lived process. It's what fixes the shrunken, tiled wallpaper after docking."),
                     number("Also redraw every N minutes (0 = only on changes)", c.refresh_minutes as f64, 0.0, 1440.0, |c, v| c.refresh_minutes = v.max(0.0) as u32, ctx),
                     toggle("Show a notification-area icon while watching", c.tray_icon, |c, v| c.tray_icon = v, ctx),
                 ]),

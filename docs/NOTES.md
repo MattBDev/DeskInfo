@@ -64,3 +64,22 @@ Steps when it's wanted: `winapp manifest` for an `appxmanifest.xml` (two Applica
 execution alias for `DeskInfo.exe`), `winapp cert generate` for a self-signed certificate, then
 `winapp package` + `winapp sign`, and install the .cer in Trusted People on target PCs. In a package,
 "run at logon" should use a `windows.startupTask` extension instead of the HKCU Run key.
+
+## Watcher memory
+
+`--watch` used to draw in-process, which left Direct2D, DirectWrite, WIC, COM and WMI loaded all
+session: ~5.2 MB private, 26 MB working set, 9 threads. Now:
+
+- Redraws run in a child process (`DeskInfo.exe --redraw <reasons>`), so those libraries load
+  only for the second a redraw takes. One redraw runs at a time, and wallpaper-change broadcasts
+  that arrive while our own child is running are ignored, because the child caused them.
+- `build.rs` delay-loads d2d1, dwrite, ole32, oleaut32, combase, shell32, netapi32, version and
+  shcore (MSVC only), so they aren't mapped at process start.
+- The watcher skips `CoInitializeEx`, disables IMEs so the text-input framework doesn't attach to
+  its window, and trims its working set after each redraw.
+
+Result in CI: 1,448 KB private versus 1,224 KB for an empty windowed program (`examples/floor.rs`),
+so about 220 KB is DeskInfo's own. Getting under 1 MB isn't possible for a process that owns a window
+on current Windows: the empty program is already above it. `combase.dll` stays loaded even when
+delay-loaded, because `sechost.dll` and `msvcp_win.dll` import it in every GUI process. Set
+`DESKINFO_TRACE=1` to log private memory at each startup step.

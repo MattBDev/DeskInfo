@@ -4,7 +4,7 @@ A BgInfo-style tool: it draws system information onto your desktop wallpaper. Un
 
 It comes in two parts:
 
-- **`DeskInfo.exe`**: the engine. It's a ~550 KB native Rust exe with no runtime to install. It draws the info, and with `--watch` it stays resident using about 5 MB of private memory and 0% CPU while idle.
+- **`DeskInfo.exe`**: the engine. It's a ~550 KB native Rust exe with no runtime to install. It draws the info, and with `--watch` it stays resident using about 1.4 MB of private memory, a 1 MB working set and 0% CPU while idle.
 - **`Settings\DeskInfoSettings.exe`**: an optional WinUI 3 settings app with a live preview. It only runs while it's open, and it carries its own Windows App Runtime, so nothing needs to be installed.
 
 ## Why BgInfo breaks your wallpaper
@@ -52,7 +52,16 @@ The settings app is optional. `DeskInfo.exe` on its own does everything, and you
 
 ### What `--watch` costs
 
-The watcher doesn't poll. It sleeps on Windows events: display change, DPI/work-area change, network address change, unlock/reconnect, resume, wallpaper change, and config file save. Redraws are debounced by 2 seconds. On the CI runner it measured **4.8 MB private memory and no measurable CPU over 10 s idle**. `refreshMinutes` adds a timed redraw, for example to keep `{Uptime}` current. `trayIcon: true` adds a notification-area icon with Show info, Refresh now, Settings…, Stop watching, and Restore wallpaper.
+The watcher doesn't poll. It sleeps on Windows events: display change, DPI/work-area change, network address change, unlock/reconnect, resume, wallpaper change, and config file save. Redraws are debounced by 2 seconds.
+
+The watcher never draws anything itself. Each redraw runs a short-lived `DeskInfo.exe` that loads Direct2D, DirectWrite, WIC and WMI, sets the wallpapers and exits. The resident process only keeps the window it listens with, and the drawing DLLs are delay-loaded so they're never mapped into it. CI measures it on every build, next to an empty program that does nothing but create a hidden window:
+
+| | Private memory | Working set | Threads |
+|---|---|---|---|
+| Empty windowed program (the Windows floor) | 1,224 KB | 7,112 KB | 4 |
+| `DeskInfo.exe --watch`, idle | 1,448 KB | 1,000 KB | 4 |
+
+So DeskInfo adds about 220 KB to what Windows charges any windowed process. That floor comes from the system DLLs every GUI process loads (user32, gdi32, advapi32, and COM, which `sechost.dll` pulls in), and three of the four threads are Windows' own loader workers. Idle CPU over 10 s measures as 0. Turning on the tray icon also loads the shell (`shell32.dll`) into the watcher. `refreshMinutes` adds a timed redraw, for example to keep `{Uptime}` current. `trayIcon: true` adds a notification-area icon with Show info, Refresh now, Settings…, Stop watching, and Restore wallpaper.
 
 ## BgInfo features and how DeskInfo does them
 
