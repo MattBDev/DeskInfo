@@ -1,11 +1,16 @@
 //! `--watch`: stay resident with one thread and no polling. A hidden top-level window receives the
 //! broadcasts we care about; the thread sleeps in MsgWaitForMultipleObjects between events.
 //!
+//! The watcher never draws. Each redraw runs `DeskInfo.exe --redraw <reasons>` as a child process, so
+//! Direct2D, DirectWrite, WIC, COM and WMI are loaded only for the second or two a redraw takes and
+//! are gone again when the child exits. Together with delay-loading (build.rs), that keeps the idle
+//! watcher to kernel32/user32/iphlpapi and well under 1 MB of private memory.
+//!
 //! Redraw triggers: display change (dock/undock, resolution, DPI, rotation), wallpaper change by the
 //! user, session unlock/reconnect, resume from sleep, IP address change, config file saved, and an
 //! optional refresh timer. Bursts are debounced to one redraw 2 s after things go quiet.
 
-use crate::win::{self, Paths, h, log};
+use crate::win::{Paths, h, log};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -43,6 +48,7 @@ const ID_EXIT: usize = 5;
 
 struct Watch {
     cfg_path: PathBuf,
+    child: Option<std::process::Child>,
     pending: u32,
     tray: bool,
     taskbar_created: u32,
@@ -112,6 +118,7 @@ pub fn run(cfg_path: PathBuf) -> i32 {
         STATE.with(|s| {
             *s.borrow_mut() = Some(Watch {
                 cfg_path: cfg_path.clone(),
+                child: None,
                 pending: 0,
                 tray: cfg.tray_icon,
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
@@ -147,7 +154,7 @@ pub fn run(cfg_path: PathBuf) -> i32 {
         let mut cfg_stamp: Option<SystemTime> = mtime(&cfg_path);
 
         log("Watcher started.");
-        render(R_MANUAL);
+        render(hwnd, R_MANUAL);
 
         let mut handles = vec![quit, addr_event];
         if dir_change != INVALID_HANDLE_VALUE {
@@ -202,10 +209,50 @@ fn raise(hwnd: HWND, reason: u32) {
     unsafe { SetTimer(Some(hwnd), TIMER_DEBOUNCE, 2000, None) };
 }
 
-fn render(reason: u32) {
-    let Some(cfg_path) = with(|w| w.cfg_path.clone()) else {
+/// Is a redraw child still running? Reaps it if it has finished.
+fn busy() -> bool {
+    with(|w| match w.child.as_mut().map(|c| c.try_wait()) {
+        Some(Ok(None)) => true,
+        _ => {
+            w.child = None;
+            false
+        }
+    })
+    .unwrap_or(false)
+}
+
+fn spawn_self(args: &[&str]) -> Option<std::process::Child> {
+    let cfg_path = with(|w| w.cfg_path.clone())?;
+    let exe = std::env::current_exe().ok()?;
+    match std::process::Command::new(exe).args(args).arg("--config").arg(&cfg_path).spawn() {
+        Ok(c) => Some(c),
+        Err(e) => {
+            log(&format!("Couldn't start a redraw: {e}"));
+            None
+        }
+    }
+}
+
+fn render(hwnd: HWND, reason: u32) {
+    if busy() {
+        // One redraw at a time: try again once the current one is done.
+        raise(hwnd, reason);
         return;
-    };
+    }
+    let child = spawn_self(&["--redraw", &reason.to_string()]);
+    with(|w| w.child = child);
+    trim();
+}
+
+/// Hands idle pages back to Windows; the watcher won't touch them until the next event.
+fn trim() {
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+/// Runs in the child process started by the watcher (`--redraw <reasons>`).
+pub fn redraw(cfg: &crate::config::Config, reason: u32) {
     // Setting the wallpaper ourselves also broadcasts a wallpaper change. Only act on one if a monitor
     // now shows something we didn't put there – otherwise we'd redraw forever.
     if reason == R_WALLPAPER && !crate::engine::has_foreign_wallpaper() {
@@ -222,8 +269,7 @@ fn render(reason: u32) {
     ];
     let why: Vec<&str> = names.iter().filter(|(b, _)| reason & b != 0).map(|(_, n)| *n).collect();
     log(&format!("Redraw: {}", why.join(", ")));
-    let cfg = crate::load_config(&cfg_path);
-    if let Err(e) = crate::render_and_export(&cfg, false) {
+    if let Err(e) = crate::render_and_export(cfg, false) {
         log(&format!("Render failed: {e}"));
     }
 }
@@ -234,7 +280,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_DISPLAYCHANGE => raise(hwnd, R_DISPLAY),
             WM_SETTINGCHANGE => {
                 if wp.0 as u32 == SPI_SETDESKWALLPAPER.0 {
-                    raise(hwnd, R_WALLPAPER);
+                    // While our own redraw runs, the change is ours: nothing to do.
+                    if !busy() {
+                        raise(hwnd, R_WALLPAPER);
+                    }
                 } else if wp.0 as u32 == SPI_SETWORKAREA.0 {
                     raise(hwnd, R_DISPLAY); // taskbar moved/resized
                 }
@@ -254,10 +303,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if wp.0 == TIMER_DEBOUNCE {
                     let _ = KillTimer(Some(hwnd), TIMER_DEBOUNCE);
                     let reason = with(|w| std::mem::take(&mut w.pending)).unwrap_or(0);
-                    render(reason);
+                    render(hwnd, reason);
                     // The config (tray / refresh interval) may have changed.
                     if reason & R_CONFIG != 0 {
                         apply_config_change(hwnd);
+                    }
+                    if reason & R_NETWORK != 0 && with(|w| w.tray).unwrap_or(false) {
+                        tray_update(hwnd); // the tooltip shows the IP
                     }
                 } else if wp.0 == TIMER_REFRESH {
                     raise(hwnd, R_TIMER);
@@ -347,6 +399,12 @@ fn tray_add(hwnd: HWND) {
     }
 }
 
+fn tray_update(hwnd: HWND) {
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &tray_data(hwnd));
+    }
+}
+
 fn tray_remove(hwnd: HWND) {
     unsafe {
         let d = NOTIFYICONDATAW {
@@ -379,16 +437,17 @@ fn show_menu(hwnd: HWND) {
 
 fn menu_command(hwnd: HWND, id: usize) {
     match id {
-        ID_INFO => crate::show_info_window(&with(|w| w.cfg_path.clone()).unwrap_or_else(Paths::default_config)),
+        // Both run in their own process so the watcher never loads the drawing/WMI code.
+        ID_INFO => {
+            let _ = spawn_self(&["--info"]);
+        }
         ID_REFRESH => raise(hwnd, R_MANUAL),
         ID_SETTINGS => crate::open_settings(&with(|w| w.cfg_path.clone()).unwrap_or_else(Paths::default_config)),
         ID_EXIT => {
             with(|w| w.quit = true);
         }
         ID_RESTORE_EXIT => {
-            if let Err(e) = crate::engine::restore() {
-                win::log(&format!("Restore failed: {e}"));
-            }
+            let _ = spawn_self(&["--restore"]);
             with(|w| w.quit = true);
         }
         _ => {}

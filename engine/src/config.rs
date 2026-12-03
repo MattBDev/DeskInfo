@@ -368,8 +368,7 @@ mod tests {
 
     #[test]
     fn explicit_background_wins_over_v1_keys() {
-        let j =
-            r##"{"wallpaperOverride":"x.jpg","background":{"mode":"Color","color":"#FF112233"}}"##;
+        let j = r##"{"wallpaperOverride":"x.jpg","background":{"mode":"Color","color":"#FF112233"}}"##;
         let c = Config::from_json(j).unwrap();
         assert_eq!(c.background.mode, "Color");
         assert_eq!(c.background.color, "#FF112233");

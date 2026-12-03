@@ -12,5 +12,26 @@ fn main() {
         )
         .expect("unable to embed manifest");
     }
+    // Delay-load everything the resident watcher never touches. Windows loads every DLL in the import
+    // table at process start, so without this the idle `--watch` process would map Direct2D,
+    // DirectWrite, COM and the shell just because the drawing code lives in the same exe. Drawing
+    // happens in short-lived child processes (see watch.rs), where these load on first use.
+    // MSVC only: the MinGW linker used for local checks has no /DELAYLOAD.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        for dll in [
+            "d2d1.dll",
+            "dwrite.dll",
+            "ole32.dll",
+            "oleaut32.dll",
+            "combase.dll",
+            "shell32.dll",
+            "netapi32.dll",
+            "version.dll",
+            "api-ms-win-shcore-scaling-l1-1-1.dll",
+        ] {
+            println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
+        }
+        println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    }
     println!("cargo:rerun-if-changed=build.rs");
 }

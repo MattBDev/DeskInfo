@@ -244,11 +244,15 @@ Log: %LOCALAPPDATA%\DeskInfo\deskinfo.log"#;
     }
 
     pub fn run() -> i32 {
+        let a = Args(std::env::args().skip(1).collect());
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            // The resident watcher never uses COM (drawing runs in child processes), so it doesn't
+            // load it at all. Everything else needs it for IDesktopWallpaper, WIC and WMI.
+            if !a.has("--watch") || a.has("--install") {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
         }
-        let a = Args(std::env::args().skip(1).collect());
 
         if a.has("--help") || a.has("-h") || a.has("/?") {
             out(HELP);
@@ -339,6 +343,11 @@ Log: %LOCALAPPDATA%\DeskInfo\deskinfo.log"#;
                 ensure_config(&cfg_path)
             };
 
+            if let Some(reason) = a.value("--redraw") {
+                // Internal: a redraw requested by the watcher, run in this short-lived process.
+                watch::redraw(&cfg, reason.parse().unwrap_or(0));
+                return Ok(0);
+            }
             if a.has("--export") {
                 write_export(&cfg, &info_block(&cfg));
                 return Ok(0);

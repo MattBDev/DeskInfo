@@ -109,20 +109,29 @@ try {
     $shot.Save((Join-Path $Out 'desktop-after-apply.png')); $sg.Dispose(); $shot.Dispose()
 } catch { $summary.Add("| ℹ️ | desktop screenshot | $($_.Exception.Message) |") }
 
-# ---- watch mode: stays up, costs little, stops on request
+# ---- watch mode: stays up, costs little, stops on request. Drawing runs in child processes, so the
+# resident process must not have the graphics/COM DLLs loaded.
+$logFile = "$env:LOCALAPPDATA\DeskInfo\deskinfo.log"
+$logBefore = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $w = Start-Process -FilePath $Exe -ArgumentList '--watch' -PassThru
-Start-Sleep -Seconds 8
+Start-Sleep -Seconds 10
 $w.Refresh()
-$alive = -not $w.HasExited
-if ($alive) {
-    $priv = [math]::Round($w.PrivateMemorySize64 / 1MB, 1)
-    $ws = [math]::Round($w.WorkingSet64 / 1MB, 1)
+if (-not $w.HasExited) {
+    $priv = [math]::Round($w.PrivateMemorySize64 / 1KB)
+    $ws = [math]::Round($w.WorkingSet64 / 1KB)
+    $mods = @($w.Modules | ForEach-Object { $_.ModuleName.ToLower() })
+    $heavy = @($mods | Where-Object { $_ -in 'd2d1.dll', 'dwrite.dll', 'windowscodecs.dll', 'combase.dll', 'ole32.dll', 'oleaut32.dll', 'shell32.dll', 'wbemprox.dll', 'fastprox.dll' })
     $cpu = [math]::Round($w.TotalProcessorTime.TotalSeconds, 2)
     Start-Sleep -Seconds 10
     $w.Refresh()
     $idleCpu = [math]::Round($w.TotalProcessorTime.TotalSeconds - $cpu, 3)
-    Check 'watch: running' $true "private $priv MB, working set $ws MB, threads $($w.Threads.Count)"
+    $newLog = @(Get-Content $logFile | Select-Object -Skip $logBefore)
+    Check 'watch: running' $true "threads $($w.Threads.Count), working set $ws KB, $($mods.Count) modules"
+    Check 'watch: private memory under 1 MB' ($priv -lt 1024) "$priv KB"
+    Check 'watch: no drawing/COM DLLs loaded' ($heavy.Count -eq 0) ($heavy -join ', ')
+    Check 'watch: first redraw ran in a child' (($newLog -match 'Redraw: manual').Count -ge 1 -and -not ($newLog -match 'Render failed')) (($newLog | Select-Object -Last 3) -join '<br>')
     Check 'watch: idle CPU over 10 s' ($idleCpu -lt 0.05) "$idleCpu s"
+    $summary.Add("| ℹ️ | watch: modules | $($mods -join ', ') |")
     Run '--stop' | Out-Null
     Check 'watch: --stop' ($w.WaitForExit(10000)) ''
 } else {
