@@ -3,7 +3,7 @@
 
 use crate::config::{self, Config, Fit, HAlign};
 use crate::layout::{self, RectF};
-use crate::win::h;
+use crate::win::to_hstring;
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -107,7 +107,7 @@ impl Gfx {
         unsafe {
             let dec = self
                 .wic
-                .CreateDecoderFromFilename(&h(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+                .CreateDecoderFromFilename(&to_hstring(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
             let frame = dec.GetFrame(0)?;
             let mut src: IWICBitmapSource = frame.cast()?;
 
@@ -115,7 +115,7 @@ impl Gfx {
             let orient = frame.GetMetadataQueryReader().ok().and_then(|q| {
                 let mut pv = PROPVARIANT::default();
                 let r = ["/app1/ifd/{ushort=274}", "/ifd/{ushort=274}"].iter().find_map(|name| {
-                    if q.GetMetadataByName(&h(name), &mut pv).is_ok() && pv.Anonymous.Anonymous.vt == VT_UI2 {
+                    if q.GetMetadataByName(&to_hstring(name), &mut pv).is_ok() && pv.Anonymous.Anonymous.vt == VT_UI2 {
                         Some(pv.Anonymous.Anonymous.Anonymous.uiVal)
                     } else {
                         None
@@ -174,14 +174,14 @@ impl Gfx {
                     continue;
                 };
                 let (mut idx, mut exists) = (0u32, windows_core::BOOL(0));
-                let _ = names.FindLocaleName(&h("en-us"), &mut idx, &mut exists);
+                let _ = names.FindLocaleName(&to_hstring("en-us"), &mut idx, &mut exists);
                 if !exists.as_bool() {
                     idx = 0;
                 }
                 let len = names.GetStringLength(idx).unwrap_or(0);
                 let mut buf = vec![0u16; len as usize + 1];
                 if names.GetString(idx, &mut buf).is_ok() {
-                    out.push(crate::win::from_wide(&buf));
+                    out.push(crate::win::string_from_utf16(&buf));
                 }
             }
         }
@@ -197,7 +197,7 @@ impl Gfx {
     pub fn save_png(&self, bmp: &IWICBitmap, path: &str) -> Result<()> {
         unsafe {
             let stream = self.wic.CreateStream()?;
-            stream.InitializeFromFilename(&h(path), 0x4000_0000 /* GENERIC_WRITE */)?;
+            stream.InitializeFromFilename(&to_hstring(path), 0x4000_0000 /* GENERIC_WRITE */)?;
             let enc = self.wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
             enc.Initialize(&stream, WICBitmapEncoderNoCache)?;
             let mut frame = None;
@@ -333,10 +333,25 @@ impl Gfx {
             };
             let f = self
                 .dw
-                .CreateTextFormat(&h(family), None, weight, style, DWRITE_FONT_STRETCH_NORMAL, px.max(1.0), &h(""))
+                .CreateTextFormat(
+                    &to_hstring(family),
+                    None,
+                    weight,
+                    style,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    px.max(1.0),
+                    &to_hstring(""),
+                )
                 .or_else(|_| {
-                    self.dw
-                        .CreateTextFormat(&h("Segoe UI"), None, weight, style, DWRITE_FONT_STRETCH_NORMAL, px.max(1.0), &h(""))
+                    self.dw.CreateTextFormat(
+                        &to_hstring("Segoe UI"),
+                        None,
+                        weight,
+                        style,
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        px.max(1.0),
+                        &to_hstring(""),
+                    )
                 })?;
             f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             Ok(f)

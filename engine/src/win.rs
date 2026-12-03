@@ -10,12 +10,12 @@ use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTimeAsFil
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows_core::{HSTRING, PCWSTR, PWSTR};
 
-pub fn h(s: &str) -> HSTRING {
+pub fn to_hstring(s: &str) -> HSTRING {
     HSTRING::from(s)
 }
 
 /// Takes ownership of a CoTaskMem-allocated string.
-pub fn take_pwstr(p: PWSTR) -> String {
+pub fn take_com_string(p: PWSTR) -> String {
     if p.is_null() {
         return String::new();
     }
@@ -24,7 +24,7 @@ pub fn take_pwstr(p: PWSTR) -> String {
     s
 }
 
-pub fn from_wide(buf: &[u16]) -> String {
+pub fn string_from_utf16(buf: &[u16]) -> String {
     let n = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..n])
 }
@@ -33,7 +33,7 @@ pub fn expand_env(s: &str) -> String {
     if !s.contains('%') {
         return s.to_string();
     }
-    let src = h(s);
+    let src = to_hstring(s);
     unsafe {
         let n = ExpandEnvironmentStringsW(&src, None);
         if n == 0 {
@@ -41,7 +41,7 @@ pub fn expand_env(s: &str) -> String {
         }
         let mut buf = vec![0u16; n as usize];
         ExpandEnvironmentStringsW(&src, Some(&mut buf));
-        from_wide(&buf)
+        string_from_utf16(&buf)
     }
 }
 
@@ -65,7 +65,7 @@ pub fn reg(full: &str) -> String {
 }
 
 pub fn reg_value(root: HKEY, sub: &str, name: &str) -> String {
-    let (hs, hn) = (h(sub), h(name));
+    let (hs, hn) = (to_hstring(sub), to_hstring(name));
     let flags = RRF_RT_ANY | RRF_SUBKEY_WOW6464KEY;
     unsafe {
         let mut ty = REG_VALUE_TYPE::default();
@@ -91,7 +91,7 @@ pub fn reg_value(root: HKEY, sub: &str, name: &str) -> String {
         match ty {
             REG_SZ | REG_EXPAND_SZ => {
                 let w: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-                from_wide(&w).trim().to_string()
+                string_from_utf16(&w).trim().to_string()
             }
             REG_MULTI_SZ => {
                 let w: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
@@ -128,7 +128,7 @@ pub fn format_local(st: &SYSTEMTIME) -> String {
             PCWSTR::null(),
         );
         GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(st), PCWSTR::null(), Some(&mut t));
-        format!("{} {}", from_wide(&d), from_wide(&t))
+        format!("{} {}", string_from_utf16(&d), string_from_utf16(&t))
     }
 }
 

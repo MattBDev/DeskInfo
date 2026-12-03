@@ -5,7 +5,7 @@ use crate::config::{self, Config, Fit};
 use crate::layout::RectF;
 use crate::render::{Backdrop, Gfx, Image, InfoBlock, Target};
 use crate::sysinfo::SysInfo;
-use crate::win::{self, Paths, is_under, log, take_pwstr};
+use crate::win::{self, Paths, is_under, log, take_com_string};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -105,9 +105,9 @@ pub fn monitors(dw: &IDesktopWallpaper) -> Vec<Monitor> {
             let Ok(p) = dw.GetMonitorDevicePathAt(i) else {
                 continue;
             };
-            let id = take_pwstr(p);
+            let id = take_com_string(p);
             // Fails for monitors Windows remembers but that aren't attached right now.
-            let Ok(r) = dw.GetMonitorRECT(&win::h(&id)) else {
+            let Ok(r) = dw.GetMonitorRECT(&win::to_hstring(&id)) else {
                 continue;
             };
             if r.right - r.left <= 0 || r.bottom - r.top <= 0 {
@@ -165,7 +165,7 @@ fn is_ours(p: &str) -> bool {
 }
 
 fn current(dw: &IDesktopWallpaper, id: &str) -> String {
-    unsafe { dw.GetWallpaper(&win::h(id)).map(take_pwstr).unwrap_or_default() }
+    unsafe { dw.GetWallpaper(&win::to_hstring(id)).map(take_com_string).unwrap_or_default() }
 }
 
 /// Did the user (not us) put this wallpaper there?
@@ -432,7 +432,7 @@ pub fn apply(cfg: &Config, opt: &Options) -> Result<Outcome> {
     unsafe {
         let _ = dw.SetPosition(DWPOS_FILL);
         for (m, f) in &results {
-            if let Err(e) = dw.SetWallpaper(&win::h(&m.id), &win::h(&f.to_string_lossy())) {
+            if let Err(e) = dw.SetWallpaper(&win::to_hstring(&m.id), &win::to_hstring(&f.to_string_lossy())) {
                 log(&format!("SetWallpaper failed for monitor {}: {e}", m.index));
             }
         }
@@ -487,9 +487,9 @@ pub fn restore() -> Result<()> {
             };
             if o.solid_color {
                 let _ = dw.SetBackgroundColor(COLORREF(o.background_color));
-                let _ = dw.SetWallpaper(&win::h(&m.id), &win::h(""));
+                let _ = dw.SetWallpaper(&win::to_hstring(&m.id), &win::to_hstring(""));
             } else if let Some(p) = o.restore_path() {
-                let _ = dw.SetWallpaper(&win::h(&m.id), &win::h(&p));
+                let _ = dw.SetWallpaper(&win::to_hstring(&m.id), &win::to_hstring(&p));
             }
         }
     }

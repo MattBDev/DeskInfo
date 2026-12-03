@@ -1,7 +1,7 @@
 //! Gathers the values behind every {Token}. Values are computed lazily and cached for one render pass.
 
 use crate::template::Source;
-use crate::win::{self, from_wide, h, reg};
+use crate::win::{self, reg, string_from_utf16, to_hstring};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
@@ -303,7 +303,7 @@ impl SysInfo {
                 let Some(obj) = row[0].take() else { break };
                 if let Some(p) = prop {
                     let mut v = VARIANT::default();
-                    if obj.Get(&h(p), 0, &mut v, None, None).is_ok() {
+                    if obj.Get(&to_hstring(p), 0, &mut v, None, None).is_ok() {
                         push_variant(&v, &mut out);
                     }
                     let _ = VariantClear(&mut v);
@@ -417,7 +417,7 @@ fn computer_name_ex(kind: COMPUTER_NAME_FORMAT) -> String {
         if GetComputerNameExW(kind, Some(PWSTR(buf.as_mut_ptr())), &mut n).is_err() {
             return String::new();
         }
-        from_wide(&buf)
+        string_from_utf16(&buf)
     }
 }
 
@@ -447,7 +447,7 @@ fn volumes(fixed_only: bool) -> String {
             continue;
         }
         let root = format!("{}:\\", (b'A' + i as u8) as char);
-        let hr = h(&root);
+        let hr = to_hstring(&root);
         let ty = unsafe { GetDriveTypeW(&hr) };
         let kind = match ty {
             DRIVE_FIXED => "",
@@ -471,7 +471,7 @@ fn volumes(fixed_only: bool) -> String {
             }
             let _ = GetVolumeInformationW(&hr, None, None, None, None, Some(&mut fs));
         }
-        let fsname = from_wide(&fs);
+        let fsname = string_from_utf16(&fs);
         let extra = [kind, fsname.as_str()]
             .iter()
             .filter(|s| !s.is_empty())
@@ -727,7 +727,7 @@ fn file_contents(path: &str) -> String {
 
 fn file_version(path: &str) -> String {
     unsafe {
-        let hp = h(path);
+        let hp = to_hstring(path);
         let size = GetFileVersionInfoSizeW(&hp, None);
         if size == 0 {
             return String::new();
@@ -738,7 +738,7 @@ fn file_version(path: &str) -> String {
         }
         let mut p = std::ptr::null_mut();
         let mut len = 0u32;
-        if !VerQueryValueW(data.as_ptr() as *const _, &h("\\"), &mut p, &mut len).as_bool() || p.is_null() {
+        if !VerQueryValueW(data.as_ptr() as *const _, &to_hstring("\\"), &mut p, &mut len).as_bool() || p.is_null() {
             return String::new();
         }
         let fi = &*(p as *const VS_FIXEDFILEINFO);

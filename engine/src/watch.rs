@@ -10,7 +10,7 @@
 //! user, session unlock/reconnect, resume from sleep, IP address change, config file saved, and an
 //! optional refresh timer. Bursts are debounced to one redraw 2 s after things go quiet.
 
-use crate::win::{Paths, h, log};
+use crate::win::{Paths, log, to_hstring};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -65,7 +65,7 @@ fn with<R>(f: impl FnOnce(&mut Watch) -> R) -> Option<R> {
 
 pub fn signal_quit() {
     unsafe {
-        if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, &h(QUIT_EVENT)) {
+        if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, &to_hstring(QUIT_EVENT)) {
             let _ = SetEvent(ev);
             let _ = CloseHandle(ev);
         }
@@ -96,14 +96,14 @@ pub fn trace(step: &str) {
 pub fn run(cfg_path: PathBuf) -> i32 {
     trace("start");
     unsafe {
-        let Ok(mutex) = CreateMutexW(None, true, &h(MUTEX)) else {
+        let Ok(mutex) = CreateMutexW(None, true, &to_hstring(MUTEX)) else {
             return 1;
         };
         if GetLastError() == ERROR_ALREADY_EXISTS {
             log("Watcher already running; exiting.");
             return 0;
         }
-        let Ok(quit) = CreateEventW(None, true, false, &h(QUIT_EVENT)) else {
+        let Ok(quit) = CreateEventW(None, true, false, &to_hstring(QUIT_EVENT)) else {
             return 1;
         };
         let _ = ResetEvent(quit);
@@ -142,7 +142,7 @@ pub fn run(cfg_path: PathBuf) -> i32 {
         let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
         trace("window+wts");
 
-        let cfg = crate::load_config(&cfg_path);
+        let cfg = crate::commands::load_config(&cfg_path);
         STATE.with(|s| {
             *s.borrow_mut() = Some(Watch {
                 cfg_path: cfg_path.clone(),
@@ -174,7 +174,7 @@ pub fn run(cfg_path: PathBuf) -> i32 {
         let cfg_dir = cfg_path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         let _ = std::fs::create_dir_all(&cfg_dir);
         let dir_change = FindFirstChangeNotificationW(
-            &h(&cfg_dir.to_string_lossy()),
+            &to_hstring(&cfg_dir.to_string_lossy()),
             false,
             FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE,
         )
@@ -300,7 +300,7 @@ pub fn redraw(cfg: &crate::config::Config, reason: u32) {
     ];
     let why: Vec<&str> = names.iter().filter(|(b, _)| reason & b != 0).map(|(_, n)| *n).collect();
     log(&format!("Redraw: {}", why.join(", ")));
-    if let Err(e) = crate::render_and_export(cfg, false) {
+    if let Err(e) = crate::commands::render_and_export(cfg, false) {
         log(&format!("Render failed: {e}"));
     }
 }
@@ -370,7 +370,7 @@ fn apply_config_change(hwnd: HWND) {
     let Some(path) = with(|w| w.cfg_path.clone()) else {
         return;
     };
-    let cfg = crate::load_config(&path);
+    let cfg = crate::commands::load_config(&path);
     let was = with(|w| std::mem::replace(&mut w.tray, cfg.tray_icon)).unwrap_or(false);
     match (was, cfg.tray_icon) {
         (false, true) => tray_add(hwnd),
@@ -473,7 +473,7 @@ fn menu_command(hwnd: HWND, id: usize) {
             let _ = spawn_self(&["--info"]);
         }
         ID_REFRESH => raise(hwnd, R_MANUAL),
-        ID_SETTINGS => crate::open_settings(&with(|w| w.cfg_path.clone()).unwrap_or_else(Paths::default_config)),
+        ID_SETTINGS => crate::launch::open_settings(&with(|w| w.cfg_path.clone()).unwrap_or_else(Paths::default_config)),
         ID_EXIT => {
             with(|w| w.quit = true);
         }
