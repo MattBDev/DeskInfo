@@ -15,6 +15,7 @@
 // how command-line output still reaches the terminal.)
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod bgi;
 mod cli;
 mod config;
 mod export;

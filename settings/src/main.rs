@@ -14,6 +14,10 @@
 
 #[cfg(windows)]
 mod app;
+// The BgInfo importer is shared with the engine, like `config.rs` below.
+#[path = "../../engine/src/bgi.rs"]
+#[allow(dead_code)]
+mod bgi;
 #[cfg(windows)]
 mod cli;
 #[path = "../../engine/src/config.rs"]

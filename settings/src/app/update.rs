@@ -26,6 +26,7 @@ impl Settings {
 
     /// Writes the config to `path`. Returns false (and shows the error) if that failed.
     pub(super) fn save_to(&mut self, path: PathBuf) -> bool {
+        let path = profile_path(&path); // never write JSON over a BgInfo file
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -60,8 +61,8 @@ impl Settings {
             let r = match kind {
                 Pick::Open => native::pick_file(
                     false,
-                    "Open DeskInfo profile",
-                    PROFILE_FILTER,
+                    "Open DeskInfo profile or BgInfo file",
+                    OPEN_FILTER,
                     "json",
                     &initial,
                 ),
@@ -205,8 +206,13 @@ impl Settings {
                     let p = PathBuf::from(&path);
                     let (cfg, error) = load(&p);
                     self.cfg = cfg.clone();
-                    self.saved = cfg;
-                    self.path = p;
+                    // An imported .bgi file counts as unsaved until it's saved as a profile.
+                    self.saved = if crate::bgi::is_bgi(&p) {
+                        Config::default()
+                    } else {
+                        cfg
+                    };
+                    self.path = profile_path(&p);
                     self.selected = None;
                     match error {
                         Some(e) => self.set_status(e, InfoBarSeverity::Warning),

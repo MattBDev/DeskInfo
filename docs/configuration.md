@@ -94,6 +94,33 @@ carrying traffic, so on a dock it's usually the dock's Ethernet.
 | Background: wallpaper, colour, image + fit | `background.mode` with Fill, Fit, Stretch, Center, Tile or Span |
 | Timer | `--watch` (event-driven) plus `refreshMinutes` |
 | Database | `export`: CSV or JSON, append or overwrite, network paths fine |
-| `.bgi` profiles | JSON profiles: **Open…** / **Save as…** in the app, `--config` on the command line |
+| `.bgi` profiles | JSON profiles: **Open…** / **Save as…** in the app, `--config` on the command line. Your `.bgi` files can be read too: see below |
 | Popup window | Tray icon **Show info**, or `DeskInfo.exe --info` |
 | Logon screen background | Not included |
+
+### Using your BgInfo `.bgi` files
+
+DeskInfo can read BgInfo's `.bgi` files. It never changes them.
+
+- **In the settings app:** **Open…** and pick the `.bgi` file. It's converted, and a message
+  lists anything to check. **Save** writes the result next to it as a `.json` file with the
+  same name.
+- **On the command line:** `DeskInfo.exe --config C:\path\file.bgi` converts it each time it
+  runs. Anything that couldn't be converted is written to the log.
+
+What's converted:
+
+| BgInfo | DeskInfo |
+|---|---|
+| Each line of text | A line: the text before the first tab is the label, the rest is the value |
+| Built-in fields such as `<IP Address>` | The matching field, such as `{IPv4}` |
+| Custom registry and environment-variable fields | `{reg:...}` and `{env:...}` |
+| Font, size, colour, bold (from the first line) | `font`, `fontSize`, `labelColor`, `valueColor`, `valueBold` |
+| Lines styled differently from the first | A per-line `style` |
+| Empty lines | Spacers |
+| Copy user's wallpaper / image / colour | `background` |
+| Opaque text box | An opaque panel in the background colour (otherwise no panel) |
+
+Not converted yet, with a note telling you so: the text position (set it on the Layout page),
+the wallpaper's fill/fit setting, database logging, and custom fields of other kinds (WMI, file,
+script). If you have `.bgi` files that use those, sending one along helps add them.

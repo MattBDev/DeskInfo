@@ -32,7 +32,7 @@ mod widgets;
 
 use crate::config::{self, Config, Line, LineStyle};
 use crate::{cli, native};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,6 +99,13 @@ const IMAGE_FILTER: &[(&str, &str)] = &[
     ("All files", "*.*"),
 ];
 const PROFILE_FILTER: &[(&str, &str)] = &[("DeskInfo profile", "*.json"), ("All files", "*.*")];
+/// "Open…" also accepts BgInfo files, which are converted (see `engine/src/bgi.rs`).
+const OPEN_FILTER: &[(&str, &str)] = &[
+    ("DeskInfo or BgInfo profile", "*.json;*.bgi"),
+    ("DeskInfo profile", "*.json"),
+    ("BgInfo configuration", "*.bgi"),
+    ("All files", "*.*"),
+];
 
 /// A change to the config, as a closure: "given the config, change it like this".
 type EditFn = Arc<dyn Fn(&mut Config) + Send + Sync>;
@@ -246,8 +253,11 @@ pub struct Settings {
 }
 
 /// Reads a config file. A missing file gives the defaults; a broken one gives the defaults and
-/// a warning to show.
+/// a warning to show. A BgInfo `.bgi` file is converted, and the message says what to check.
 fn load(path: &PathBuf) -> (Config, Option<String>) {
+    if crate::bgi::is_bgi(path) {
+        return import_bgi(path);
+    }
     match std::fs::read_to_string(path) {
         Ok(text) => match Config::from_json(&text) {
             Ok(c) => (c, None),
@@ -260,6 +270,45 @@ fn load(path: &PathBuf) -> (Config, Option<String>) {
             ),
         },
         Err(_) => (Config::default(), None),
+    }
+}
+
+/// Converts a BgInfo file. The message lists anything that couldn't be converted.
+fn import_bgi(path: &PathBuf) -> (Config, Option<String>) {
+    let result = std::fs::read(path)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| crate::bgi::import(&bytes));
+    match result {
+        Ok(import) => {
+            let mut message = format!(
+                "Imported {} from BgInfo. Check it, then save: it's saved as {}, and the .bgi file \
+                 isn't changed.",
+                path.display(),
+                profile_path(path).display()
+            );
+            for note in import.notes {
+                message.push_str("\n• ");
+                message.push_str(&note);
+            }
+            (import.config, Some(message))
+        }
+        Err(e) => (
+            Config::default(),
+            Some(format!(
+                "Couldn't read {}: {e} Showing defaults.",
+                path.display()
+            )),
+        ),
+    }
+}
+
+/// Where a config opened from `path` is saved. A `.bgi` file is never overwritten: its
+/// conversion is saved next to it as a `.json` file with the same name.
+fn profile_path(path: &Path) -> PathBuf {
+    if crate::bgi::is_bgi(path) {
+        path.with_extension("json")
+    } else {
+        path.to_path_buf()
     }
 }
 
@@ -294,9 +343,15 @@ impl Component for Settings {
             }
             Msg::Loaded(fonts, tokens)
         });
+        // An imported .bgi file counts as unsaved until it's saved as a DeskInfo profile.
+        let imported = crate::bgi::is_bgi(&args.config);
         let mut s = Self {
-            path: args.config.clone(),
-            saved: cfg.clone(),
+            path: profile_path(&args.config),
+            saved: if imported {
+                Config::default()
+            } else {
+                cfg.clone()
+            },
             cfg,
             page: Page::Content,
             selected: None,

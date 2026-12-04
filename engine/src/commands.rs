@@ -229,6 +229,9 @@ pub fn print(text: &str) {
 /// log entry. If the file is locked (an editor may be saving it right now), it tries again a few
 /// times before giving up.
 pub fn load_config(path: &Path) -> Config {
+    if crate::bgi::is_bgi(path) {
+        return load_bgi(path);
+    }
     for _ in 0..5 {
         match std::fs::read_to_string(path) {
             Ok(text) => {
@@ -245,6 +248,29 @@ pub fn load_config(path: &Path) -> Config {
         }
     }
     Config::default()
+}
+
+/// Reads a BgInfo `.bgi` file and converts it (see `bgi.rs`). What couldn't be converted is
+/// written to the log. The `.bgi` file itself is never changed.
+fn load_bgi(path: &Path) -> Config {
+    let result = std::fs::read(path)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| crate::bgi::import(&bytes));
+    match result {
+        Ok(import) => {
+            for note in &import.notes {
+                log(&format!("{}: {note}", path.display()));
+            }
+            import.config
+        }
+        Err(e) => {
+            log(&format!(
+                "Couldn't read {} (using defaults): {e}",
+                path.display()
+            ));
+            Config::default()
+        }
+    }
 }
 
 /// Like [`load_config`], but first writes a default `config.json` if there isn't one.

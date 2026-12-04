@@ -1,0 +1,955 @@
+//! # Reading BgInfo `.bgi` files
+//!
+//! BgInfo saves its settings in a `.bgi` file. The format isn't documented, but it turns out to
+//! be a straight copy of BgInfo's registry settings, one value after another. Every value is a
+//! **record**:
+//!
+//! ```text
+//! 0B 00 00 00              name length: 11 (a 4-byte little-endian number)
+//! 42 61 63 6B ... 64 00    name: "Background" plus a 0 byte, in the Windows-1252 code page
+//! 04 00 00 00              type: 4 = a number (REG_DWORD), 1 = text (REG_SZ)
+//! 04 00 00 00              data length: 4
+//! 00 00 00 00              data: the number 0
+//! ```
+//!
+//! Two special types mark the start and end of a group, like a folder in the registry. The only
+//! group BgInfo writes is `UserFields`, which holds the custom fields.
+//!
+//! The text BgInfo draws is stored as **RTF** (Rich Text Format, the format WordPad uses) in the
+//! `RTF` record, with fields written as `<Field Name>`. So converting a `.bgi` file has three
+//! steps:
+//!
+//! 1. [`read_records`]: split the bytes into named values.
+//! 2. [`parse_rtf`]: turn the RTF into paragraphs of styled text.
+//! 3. [`convert`]: build a DeskInfo [`Config`]: one line per paragraph, `<Field>` becomes
+//!    `{Token}`, and fonts and colours become settings.
+//!
+//! Anything that can't be converted is listed in [`Import::notes`] so the user can fix it by
+//! hand. The file itself is never changed.
+//!
+//! New ideas here: reading binary data with a cursor ([`Reader`]), code pages (see
+//! [the text-encoding guide](../../docs/guide/text-encoding.md)), and a small hand-written parser
+//! that walks through text one character at a time.
+
+use crate::config::{Config, Line, LineStyle};
+use std::path::Path;
+
+/// The result of converting a `.bgi` file.
+pub struct Import {
+    pub config: Config,
+    /// Plain-language notes about settings that couldn't be converted.
+    pub notes: Vec<String>,
+}
+
+/// Does this path look like a BgInfo file (by its extension)?
+pub fn is_bgi(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("bgi"))
+}
+
+/// Converts the bytes of a `.bgi` file into a DeskInfo config. Fails only if the bytes aren't a
+/// BgInfo file at all.
+pub fn import(bytes: &[u8]) -> Result<Import, String> {
+    Ok(convert(&read_records(bytes)?))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step 1: records
+// ---------------------------------------------------------------------------------------------
+
+/// Registry value types used in `.bgi` files.
+const REG_SZ: u32 = 1;
+const REG_EXPAND_SZ: u32 = 2;
+const REG_DWORD: u32 = 4;
+/// BgInfo's own markers for "a group starts here" and "the group ends here".
+const GROUP_START: u32 = 0x8000_8000;
+const GROUP_END: u32 = 0x8000_8001;
+
+const NOT_BGI: &str = "This doesn't look like a BgInfo .bgi file.";
+
+/// One value from the file.
+#[derive(Debug, Clone, PartialEq)]
+enum Value {
+    Number(u32),
+    Text(String),
+    Other,
+}
+
+/// Everything read from a `.bgi` file, before converting.
+#[derive(Debug, Default)]
+struct BgiFile {
+    /// The top-level values, by name ("Background", "RTF", "Wallpaper"...).
+    values: Vec<(String, Value)>,
+    /// The custom fields: (name, definition). The definition starts with a type digit.
+    user_fields: Vec<(String, String)>,
+}
+
+impl BgiFile {
+    fn get(&self, name: &str) -> Option<&Value> {
+        self.values
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v)
+    }
+
+    fn number(&self, name: &str) -> Option<u32> {
+        match self.get(name) {
+            Some(Value::Number(n)) => Some(*n),
+            _ => None,
+        }
+    }
+
+    fn text(&self, name: &str) -> &str {
+        match self.get(name) {
+            Some(Value::Text(t)) => t,
+            _ => "",
+        }
+    }
+}
+
+/// A cursor over a byte slice: each call reads the next piece and moves forward, like Java's
+/// `ByteBuffer` or Python's `io.BytesIO`. Reading past the end gives an error instead of a crash.
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn done(&self) -> bool {
+        self.at >= self.bytes.len()
+    }
+
+    /// The next `n` bytes.
+    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+        let end = self.at.checked_add(n).ok_or(NOT_BGI)?;
+        let slice = self.bytes.get(self.at..end).ok_or(NOT_BGI)?;
+        self.at = end;
+        Ok(slice)
+    }
+
+    /// The next 4 bytes as a little-endian number (lowest byte first, as on every Windows PC).
+    fn u32(&mut self) -> Result<u32, String> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    /// A length, then that many bytes.
+    fn sized(&mut self) -> Result<&'a [u8], String> {
+        let n = self.u32()? as usize;
+        self.take(n)
+    }
+}
+
+/// Step 1: splits the file into records.
+fn read_records(bytes: &[u8]) -> Result<BgiFile, String> {
+    let mut reader = Reader { bytes, at: 0 };
+    let mut file = BgiFile::default();
+    let mut group: Option<String> = None;
+    while !reader.done() {
+        let name = decode_ansi(reader.sized()?);
+        let kind = reader.u32()?;
+        let data = reader.sized()?;
+        match kind {
+            GROUP_START => group = Some(name),
+            GROUP_END => group = None,
+            _ => {
+                let value = match kind {
+                    REG_DWORD if data.len() == 4 => {
+                        Value::Number(u32::from_le_bytes([data[0], data[1], data[2], data[3]]))
+                    }
+                    REG_SZ | REG_EXPAND_SZ => Value::Text(decode_ansi(data)),
+                    _ => Value::Other,
+                };
+                match (&group, value) {
+                    (None, value) => file.values.push((name, value)),
+                    (Some(g), Value::Text(t)) if g.eq_ignore_ascii_case("UserFields") => {
+                        file.user_fields.push((name, t))
+                    }
+                    _ => {} // a group we don't know about
+                }
+            }
+        }
+    }
+    if file.get("RTF").is_none() {
+        return Err(NOT_BGI.into());
+    }
+    Ok(file)
+}
+
+/// Bytes 0x80-0x9F in the Windows-1252 code page. Bytes below 0x80 are ASCII, and bytes from
+/// 0xA0 up have the same number as their Unicode code point, so only this range needs a table.
+const CP1252_HIGH: [char; 32] = [
+    '\u{20AC}', '\u{0081}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{008D}', '\u{017D}', '\u{008F}',
+    '\u{0090}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{009D}', '\u{017E}', '\u{0178}',
+];
+
+/// One Windows-1252 byte as a Unicode character.
+fn cp1252(byte: u8) -> char {
+    match byte {
+        0x80..=0x9F => CP1252_HIGH[(byte - 0x80) as usize],
+        _ => byte as char,
+    }
+}
+
+/// Windows-1252 text that ends at the first 0 byte (a C string), as a Rust `String`.
+fn decode_ansi(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .take_while(|b| **b != 0)
+        .map(|b| cp1252(*b))
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step 2: RTF
+// ---------------------------------------------------------------------------------------------
+//
+// RTF looks like this:
+//
+//     {\rtf1\ansi{\fonttbl{\f0\fnil Arial;}}{\colortbl ;\red255\green255\blue255;}
+//     \cf1\b\fs20 Boot Time:\tab <Boot Time>\par}
+//
+// - `{` and `}` start and end a group. Formatting set inside a group ends with the group.
+// - `\word` or `\word123` is a control word: `\b` bold, `\fs20` size 10 pt (in half points),
+//   `\cf1` colour 1 from the colour table, `\tab` a tab, `\par` end of paragraph.
+// - `\'e9` is one byte in hex (é in Windows-1252), and `\u233` is a Unicode code point.
+// - Everything else is text.
+//
+// We only need the text, the paragraphs, and the font, size, colour and bold/italic/underline
+// of each piece of text. Every other control word is ignored.
+
+/// How a piece of text looks.
+#[derive(Debug, Clone, PartialEq)]
+struct RunStyle {
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    /// In half points, as RTF stores it: 20 = 10 pt.
+    half_points: i32,
+    /// Index into the colour table (0 = automatic).
+    color: i32,
+    /// Font number from the font table.
+    font: i32,
+}
+
+impl Default for RunStyle {
+    fn default() -> Self {
+        // RTF's defaults: 12 pt, automatic colour, font 0.
+        Self {
+            bold: false,
+            italic: false,
+            underline: false,
+            half_points: 24,
+            color: 0,
+            font: 0,
+        }
+    }
+}
+
+/// A piece of text that all has the same style.
+#[derive(Debug, Clone)]
+struct Run {
+    text: String,
+    style: RunStyle,
+}
+
+#[derive(Debug, Default)]
+struct RtfDocument {
+    paragraphs: Vec<Vec<Run>>,
+    /// (font number, font name).
+    fonts: Vec<(i32, String)>,
+    /// The colour table. `None` is "automatic" (RTF's default text colour).
+    colors: Vec<Option<(u8, u8, u8)>>,
+}
+
+/// Where the text we're reading should go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Destination {
+    Text,
+    FontTable,
+    ColorTable,
+    Ignore,
+}
+
+/// What each `{ }` group remembers. Leaving the group restores the outer group's copy, the same
+/// way a method's local variables disappear when it returns.
+#[derive(Debug, Clone)]
+struct GroupState {
+    destination: Destination,
+    style: RunStyle,
+    /// `\ucN`: how many fallback characters follow each `\u` code point.
+    unicode_skip: usize,
+}
+
+/// The parser's working state while it walks through the RTF.
+struct RtfParser {
+    doc: RtfDocument,
+    state: GroupState,
+    stack: Vec<GroupState>,
+    paragraph: Vec<Run>,
+    font_number: i32,
+    font_name: String,
+    rgb: Option<(u8, u8, u8)>,
+    /// Characters still to skip after a `\u` code point.
+    skip: usize,
+}
+
+impl RtfParser {
+    /// Handles one character of text according to the current destination.
+    fn emit(&mut self, c: char) {
+        if self.skip > 0 {
+            self.skip -= 1;
+            return;
+        }
+        match self.state.destination {
+            Destination::Text => match self.paragraph.last_mut() {
+                Some(run) if run.style == self.state.style => run.text.push(c),
+                _ => self.paragraph.push(Run {
+                    text: c.to_string(),
+                    style: self.state.style.clone(),
+                }),
+            },
+            Destination::FontTable => {
+                if c == ';' {
+                    let name = std::mem::take(&mut self.font_name).trim().to_string();
+                    self.doc.fonts.push((self.font_number, name));
+                } else {
+                    self.font_name.push(c);
+                }
+            }
+            Destination::ColorTable => {
+                if c == ';' {
+                    self.doc.colors.push(self.rgb.take());
+                }
+            }
+            Destination::Ignore => {}
+        }
+    }
+
+    fn end_paragraph(&mut self) {
+        if self.state.destination == Destination::Text {
+            self.doc
+                .paragraphs
+                .push(std::mem::take(&mut self.paragraph));
+        }
+    }
+
+    /// Handles `\word` or `\wordN`.
+    fn control_word(&mut self, word: &str, param: Option<i32>) {
+        let on = param != Some(0); // `\b` turns bold on, `\b0` turns it off
+        match word {
+            "par" | "line" | "sect" | "page" => self.end_paragraph(),
+            "tab" => self.emit('\t'),
+            "fonttbl" => self.state.destination = Destination::FontTable,
+            "colortbl" => self.state.destination = Destination::ColorTable,
+            "stylesheet" | "info" | "pict" | "header" | "footer" | "listtable"
+            | "listoverridetable" | "rsidtbl" | "generator" | "xmlnstbl" | "themedata"
+            | "colorschememapping" | "latentstyles" | "datastore" | "object" => {
+                self.state.destination = Destination::Ignore
+            }
+            "f" if self.state.destination == Destination::FontTable => {
+                self.font_number = param.unwrap_or(0)
+            }
+            "f" => self.state.style.font = param.unwrap_or(0),
+            "fs" => self.state.style.half_points = param.unwrap_or(24),
+            "b" => self.state.style.bold = on,
+            "i" => self.state.style.italic = on,
+            "ul" => self.state.style.underline = on,
+            "ulnone" => self.state.style.underline = false,
+            "cf" => self.state.style.color = param.unwrap_or(0),
+            "plain" => self.state.style = RunStyle::default(),
+            "red" | "green" | "blue" => {
+                let (r, g, b) = self.rgb.get_or_insert((0, 0, 0));
+                let v = param.unwrap_or(0).clamp(0, 255) as u8;
+                match word {
+                    "red" => *r = v,
+                    "green" => *g = v,
+                    _ => *b = v,
+                }
+            }
+            "uc" => self.state.unicode_skip = param.unwrap_or(1).max(0) as usize,
+            "u" => {
+                // \u takes a signed 16-bit number, so characters above 32767 come out negative.
+                let n = param.unwrap_or(0);
+                let code = if n < 0 { n + 65536 } else { n };
+                if let Some(c) = char::from_u32(code as u32) {
+                    self.emit(c);
+                }
+                self.skip = self.state.unicode_skip;
+            }
+            "emdash" => self.emit('—'),
+            "endash" => self.emit('–'),
+            "bullet" => self.emit('•'),
+            "lquote" => self.emit('‘'),
+            "rquote" => self.emit('’'),
+            "ldblquote" => self.emit('“'),
+            "rdblquote" => self.emit('”'),
+            _ => {} // everything else is formatting we don't need
+        }
+    }
+}
+
+/// Step 2: reads RTF text into paragraphs of styled runs, plus the font and colour tables.
+fn parse_rtf(rtf: &str) -> RtfDocument {
+    let chars: Vec<char> = rtf.chars().collect();
+    let mut p = RtfParser {
+        doc: RtfDocument::default(),
+        state: GroupState {
+            destination: Destination::Text,
+            style: RunStyle::default(),
+            unicode_skip: 1,
+        },
+        stack: Vec::new(),
+        paragraph: Vec::new(),
+        font_number: 0,
+        font_name: String::new(),
+        rgb: None,
+        skip: 0,
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        match c {
+            '{' => p.stack.push(p.state.clone()),
+            '}' => {
+                if let Some(outer) = p.stack.pop() {
+                    p.state = outer;
+                }
+            }
+            '\r' | '\n' => {} // line breaks in the RTF source mean nothing
+            '\\' => {
+                let Some(&next) = chars.get(i) else { break };
+                if next.is_ascii_alphabetic() {
+                    // A control word: letters, an optional number, an optional space.
+                    let start = i;
+                    while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                        i += 1;
+                    }
+                    let word: String = chars[start..i].iter().collect();
+                    let number_start = i;
+                    if i < chars.len() && (chars[i] == '-' || chars[i].is_ascii_digit()) {
+                        i += 1;
+                        while i < chars.len() && chars[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    }
+                    let param = chars[number_start..i]
+                        .iter()
+                        .collect::<String>()
+                        .parse()
+                        .ok();
+                    if chars.get(i) == Some(&' ') {
+                        i += 1;
+                    }
+                    p.control_word(&word, param);
+                } else {
+                    // A control symbol: one character after the backslash.
+                    i += 1;
+                    match next {
+                        '\\' | '{' | '}' => p.emit(next),
+                        '\'' => {
+                            let hex: String = chars.iter().skip(i).take(2).collect();
+                            i += 2;
+                            if let Ok(byte) = u8::from_str_radix(&hex, 16) {
+                                p.emit(cp1252(byte));
+                            }
+                        }
+                        // `{\*\name ...}` is something newer readers may skip: we skip it.
+                        '*' => p.state.destination = Destination::Ignore,
+                        '~' => p.emit(' '),
+                        '_' => p.emit('-'),
+                        _ => {}
+                    }
+                }
+            }
+            _ => p.emit(c),
+        }
+    }
+    if !p.paragraph.is_empty() {
+        p.doc.paragraphs.push(p.paragraph);
+    }
+    p.doc
+}
+
+// ---------------------------------------------------------------------------------------------
+// Step 3: build the DeskInfo config
+// ---------------------------------------------------------------------------------------------
+
+/// BgInfo's built-in fields and the DeskInfo token that shows the same thing.
+const BUILT_IN_FIELDS: &[(&str, &str)] = &[
+    ("Boot Time", "{BootTime}"),
+    ("CPU", "{CPU}"),
+    ("Default Gateway", "{Gateway}"),
+    ("DHCP Server", "{DhcpServer}"),
+    ("DNS Server", "{DNS}"),
+    ("Free Space", "{Disks}"),
+    ("Host Name", "{ComputerName}"),
+    ("IE Version", "{IEVersion}"),
+    ("IP Address", "{IPv4}"),
+    ("Logon Domain", "{Domain}"),
+    ("Logon Server", "{LogonServer}"),
+    ("MAC Address", "{MAC}"),
+    ("Machine Domain", "{MachineDomain}"),
+    ("Memory", "{Memory}"),
+    ("Network Card", "{NetworkCard}"),
+    ("Network Speed", "{NetworkSpeed}"),
+    ("Network Type", "{NetworkType}"),
+    ("OS Version", "{OS}"),
+    ("Service Pack", "{ServicePack}"),
+    ("Snapshot Time", "{Timestamp}"),
+    ("Subnet Mask", "{Subnet}"),
+    ("System Type", "{SystemType}"),
+    ("User Name", "{UserName}"),
+    ("Volumes", "{Volumes}"),
+];
+
+/// The first character of a custom field's definition says what kind it is.
+const USER_FIELD_REGISTRY: char = '0';
+const USER_FIELD_ENVIRONMENT: char = '3';
+
+/// Step 3: turns the records into a DeskInfo config.
+fn convert(file: &BgiFile) -> Import {
+    let mut notes = Vec::new();
+    let doc = parse_rtf(file.text("RTF"));
+    let fields = FieldMap::new(file, &mut notes);
+
+    let mut config = Config {
+        title: String::new(), // BgInfo has no title line
+        lines: Vec::new(),
+        ..Config::default()
+    };
+
+    // Each paragraph becomes a line: the text before the first tab is the label, the rest is
+    // the value.
+    let mut base: Option<(RunStyle, RunStyle)> = None;
+    for paragraph in &doc.paragraphs {
+        let text: String = paragraph.iter().map(|r| r.text.as_str()).collect();
+        if text.trim().is_empty() {
+            config.lines.push(Line {
+                kind: "Spacer".into(),
+                ..Line::default()
+            });
+            continue;
+        }
+        let (label_runs, value_runs) = split_at_first_tab(paragraph);
+        let label = fields.replace(&join(&label_runs), &mut notes);
+        let value = fields.replace(&join(&value_runs).replace('\t', " "), &mut notes);
+        let label_style = first_visible_style(&label_runs);
+        let value_style = first_visible_style(&value_runs).or_else(|| label_style.clone());
+
+        let mut line = Line {
+            label: label.trim().to_string(),
+            value: value.trim().to_string(),
+            ..Line::default()
+        };
+        if let Some(value_style) = value_style {
+            let label_style = label_style.unwrap_or_else(|| value_style.clone());
+            match &base {
+                // The first line sets the panel-wide style.
+                None => base = Some((label_style, value_style)),
+                // Later lines that look different get their own style.
+                Some((base_label, base_value)) => {
+                    line.style =
+                        line_style(&doc, base_label, base_value, &label_style, &value_style)
+                }
+            }
+        }
+        config.lines.push(line);
+    }
+    // BgInfo files usually end with an empty paragraph, and a gap at the edges means nothing.
+    while config.lines.last().is_some_and(|l| l.kind == "Spacer") {
+        config.lines.pop();
+    }
+    while config.lines.first().is_some_and(|l| l.kind == "Spacer") {
+        config.lines.remove(0);
+    }
+
+    if let Some((label, value)) = &base {
+        config.font = font_name(&doc, value.font).unwrap_or(config.font);
+        config.font_size = value.half_points as f32 / 2.0;
+        config.value_bold = value.bold;
+        config.value_color = color_hex(&doc, value.color);
+        config.label_color = color_hex(&doc, label.color);
+    }
+
+    convert_background(file, &mut config, &mut notes);
+
+    notes.push(
+        "The panel position wasn't converted (BgInfo stores it in a form DeskInfo can't read \
+         yet). Choose it on the Layout page."
+            .into(),
+    );
+    if !file.text("Database").trim().is_empty() {
+        notes.push(format!(
+            "BgInfo's database logging ({}) wasn't converted. DeskInfo can export to a CSV or \
+             JSON file instead: see the Behavior page.",
+            file.text("Database").trim()
+        ));
+    }
+    Import { config, notes }
+}
+
+/// Background: BgInfo can use the user's wallpaper, an image, or a colour.
+fn convert_background(file: &BgiFile, config: &mut Config, notes: &mut Vec<String>) {
+    // BgInfo stores colours as COLORREF numbers: 0x00BBGGRR (blue in the high byte).
+    let color = file.number("Background").unwrap_or(0);
+    let (r, g, b) = (color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF);
+    let rgb = format!("{r:02X}{g:02X}{b:02X}");
+    let image = file.text("Wallpaper").trim();
+    if file.number("WallpaperUser") == Some(1) {
+        config.background.mode = "Wallpaper".into();
+    } else if !image.is_empty() {
+        config.background.mode = "Image".into();
+        config.background.image = image.to_string();
+        notes.push(
+            "The wallpaper's position (fill, fit, tile...) wasn't converted. Check it on the \
+             Background page."
+                .into(),
+        );
+    } else {
+        config.background.mode = "Color".into();
+    }
+    config.background.color = format!("#{rgb}");
+    // BgInfo draws text straight onto the picture unless "opaque text box" is on, in which case
+    // it fills the box with the background colour.
+    config.panel_color = if file.number("OpaqueTextBox") == Some(1) {
+        format!("#FF{rgb}")
+    } else {
+        "#00000000".into()
+    };
+}
+
+/// The style for a line that looks different from the first one, or `None` if it doesn't.
+fn line_style(
+    doc: &RtfDocument,
+    base_label: &RunStyle,
+    base_value: &RunStyle,
+    label: &RunStyle,
+    value: &RunStyle,
+) -> Option<LineStyle> {
+    let style = LineStyle {
+        font: (value.font != base_value.font)
+            .then(|| font_name(doc, value.font))
+            .flatten(),
+        font_size: (value.half_points != base_value.half_points)
+            .then_some(value.half_points as f32 / 2.0),
+        bold: (value.bold != base_value.bold).then_some(value.bold),
+        italic: (value.italic != base_value.italic).then_some(value.italic),
+        underline: (value.underline != base_value.underline).then_some(value.underline),
+        color: (value.color != base_value.color).then(|| color_hex(doc, value.color)),
+        label_color: (label.color != base_label.color).then(|| color_hex(doc, label.color)),
+        ..LineStyle::default()
+    };
+    (style != LineStyle::default()).then_some(style)
+}
+
+/// Splits a paragraph's runs at the first tab: (before, after).
+fn split_at_first_tab(paragraph: &[Run]) -> (Vec<Run>, Vec<Run>) {
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    let mut found = false;
+    for run in paragraph {
+        if found {
+            after.push(run.clone());
+            continue;
+        }
+        match run.text.split_once('\t') {
+            Some((head, tail)) => {
+                found = true;
+                before.push(Run {
+                    text: head.into(),
+                    style: run.style.clone(),
+                });
+                after.push(Run {
+                    text: tail.into(),
+                    style: run.style.clone(),
+                });
+            }
+            None => before.push(run.clone()),
+        }
+    }
+    if found {
+        (before, after)
+    } else {
+        (Vec::new(), before) // no tab: the whole paragraph is the value
+    }
+}
+
+fn join(runs: &[Run]) -> String {
+    runs.iter().map(|r| r.text.as_str()).collect()
+}
+
+/// The style of the first run that has something other than spaces in it.
+fn first_visible_style(runs: &[Run]) -> Option<RunStyle> {
+    runs.iter()
+        .find(|r| !r.text.trim().is_empty())
+        .map(|r| r.style.clone())
+}
+
+fn font_name(doc: &RtfDocument, number: i32) -> Option<String> {
+    doc.fonts
+        .iter()
+        .find(|(n, _)| *n == number)
+        .map(|(_, name)| name.clone())
+        .filter(|name| !name.is_empty())
+}
+
+/// A colour-table entry as `#RRGGBB`. "Automatic" is black, as in WordPad.
+fn color_hex(doc: &RtfDocument, index: i32) -> String {
+    let rgb = usize::try_from(index)
+        .ok()
+        .and_then(|i| doc.colors.get(i).copied().flatten())
+        .unwrap_or((0, 0, 0));
+    format!("#{:02X}{:02X}{:02X}", rgb.0, rgb.1, rgb.2)
+}
+
+/// Turns BgInfo's `<Field Name>`s into DeskInfo's `{Token}`s.
+struct FieldMap {
+    /// (BgInfo name, DeskInfo token text).
+    known: Vec<(String, String)>,
+}
+
+impl FieldMap {
+    fn new(file: &BgiFile, notes: &mut Vec<String>) -> Self {
+        let mut known = Vec::new();
+        // Custom fields come first: a custom field can have the same name as a built-in one.
+        for (name, definition) in &file.user_fields {
+            let mut chars = definition.chars();
+            let kind = chars.next();
+            let rest = chars.as_str().trim();
+            let token = match kind {
+                Some(USER_FIELD_REGISTRY) => format!("{{reg:{rest}}}"),
+                Some(USER_FIELD_ENVIRONMENT) => format!("{{env:{rest}}}"),
+                _ => {
+                    notes.push(format!(
+                        "The custom field <{name}> uses a kind of BgInfo field DeskInfo can't \
+                         convert yet. Replace it with a field from the Content page."
+                    ));
+                    continue;
+                }
+            };
+            known.push((name.clone(), token));
+        }
+        for (name, token) in BUILT_IN_FIELDS {
+            known.push((name.to_string(), token.to_string()));
+        }
+        Self { known }
+    }
+
+    /// Replaces each `<Name>` in `text`. Braces in the rest of the text are doubled so DeskInfo
+    /// shows them as they are instead of reading them as tokens. Unknown fields stay visible as
+    /// `<Name>`, and a note says so.
+    fn replace(&self, text: &str, notes: &mut Vec<String>) -> String {
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(open) = rest.find('<') {
+            out.push_str(&escape_braces(&rest[..open]));
+            let after = &rest[open + 1..];
+            let Some(close) = after.find('>') else {
+                rest = &rest[open..];
+                break;
+            };
+            let name = &after[..close];
+            match self
+                .known
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+            {
+                Some((_, token)) => out.push_str(token),
+                None => {
+                    let note = format!(
+                        "The field <{name}> isn't one DeskInfo knows. It's shown as text; \
+                         replace it with a field from the Content page."
+                    );
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                    out.push_str(&escape_braces(&format!("<{name}>")));
+                }
+            }
+            rest = &after[close + 1..];
+        }
+        out.push_str(&escape_braces(rest));
+        out
+    }
+}
+
+fn escape_braces(text: &str) -> String {
+    text.replace('{', "{{").replace('}', "}}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Builds one record the way BgInfo writes it.
+    fn record(name: &str, kind: u32, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let name = [name.as_bytes(), &[0]].concat();
+        out.extend((name.len() as u32).to_le_bytes());
+        out.extend(name);
+        out.extend(kind.to_le_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(data);
+        out
+    }
+
+    fn number(name: &str, n: u32) -> Vec<u8> {
+        record(name, REG_DWORD, &n.to_le_bytes())
+    }
+
+    fn text(name: &str, t: &str) -> Vec<u8> {
+        record(name, REG_SZ, &[t.as_bytes(), &[0]].concat())
+    }
+
+    /// A file shaped like BgInfo's default configuration.
+    fn default_bgi() -> Vec<u8> {
+        let rtf = r"{\rtf1\ansi\ansicpg1252\deff0\nouicompat\deflang1033{\fonttbl{\f0\fnil\fcharset0 Arial;}}
+{\colortbl ;\red255\green255\blue255;}
+{\*\generator Riched20 10.0.26100}\viewkind4\uc1
+\pard\fi-2880\li2880\tx2880\cf1\b\fs20 Machine Name:\tab\protect <Machine Name>\protect0\par
+Boot Time:\tab\protect <Boot Time>\protect0\par
+IP Address:\tab\protect <IP Address>\protect0\par
+OS Version:\tab\protect <OS Version>\protect0  \protect <EditionID>\protect0\par
+User Name:\tab\protect <User Name>\protect0\par
+\par
+}
+";
+        [
+            number("Background", 0),
+            number("Position", 0x3FC),
+            text("OutputFile", "%Temp%\\BGInfo.bmp"),
+            text("Database", ""),
+            text(
+                "Wallpaper",
+                "C:\\WINDOWS\\web\\wallpaper\\Windows\\img0.jpg",
+            ),
+            number("WallpaperPos", 5),
+            number("WallpaperUser", 1),
+            number("OpaqueTextBox", 0),
+            text("RTF", rtf),
+            record("UserFields", GROUP_START, &[]),
+            text(
+                "EditionID",
+                "0HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\EditionID",
+            ),
+            text("Machine Name", "3COMPUTERNAME"),
+            record("", GROUP_END, &[]),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn reads_records_and_custom_fields() {
+        let file = read_records(&default_bgi()).unwrap();
+        assert_eq!(file.number("Position"), Some(0x3FC));
+        assert_eq!(file.text("OutputFile"), "%Temp%\\BGInfo.bmp");
+        assert_eq!(file.user_fields.len(), 2);
+        assert_eq!(
+            file.user_fields[1],
+            ("Machine Name".into(), "3COMPUTERNAME".into())
+        );
+    }
+
+    #[test]
+    fn rejects_other_files() {
+        assert!(import(b"{ \"position\": \"TopLeft\" }").is_err());
+        assert!(import(&[]).is_err());
+        // A record whose length points past the end of the file.
+        assert!(import(&[0xFF, 0, 0, 0, b'A']).is_err());
+    }
+
+    #[test]
+    fn converts_the_default_file() {
+        let Import { config, notes } = import(&default_bgi()).unwrap();
+        let lines: Vec<(&str, &str)> = config
+            .lines
+            .iter()
+            .map(|l| (l.label.as_str(), l.value.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("Machine Name:", "{env:COMPUTERNAME}"),
+                ("Boot Time:", "{BootTime}"),
+                ("IP Address:", "{IPv4}"),
+                (
+                    "OS Version:",
+                    "{OS} {reg:HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\EditionID}"
+                ),
+                ("User Name:", "{UserName}"),
+            ]
+        );
+        assert!(config.lines.iter().all(|l| l.style.is_none()));
+        assert_eq!(config.font, "Arial");
+        assert_eq!(config.font_size, 10.0);
+        assert!(config.value_bold);
+        assert_eq!(config.value_color, "#FFFFFF");
+        assert_eq!(config.label_color, "#FFFFFF");
+        assert_eq!(config.title, "");
+        assert_eq!(config.background.mode, "Wallpaper");
+        assert_eq!(config.panel_color, "#00000000");
+        // Only the position note: everything else converted.
+        assert_eq!(notes.len(), 1, "{notes:?}");
+    }
+
+    #[test]
+    fn rtf_escapes_and_styles() {
+        let doc = parse_rtf(
+            r"{\rtf1{\colortbl ;\red255\green0\blue0;}Caf\'e9 \{x\}\tab\cf1\i A\u8364?B\par}",
+        );
+        let text: String = doc.paragraphs[0].iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(text, "Café {x}\tA€B");
+        let last = doc.paragraphs[0].last().unwrap();
+        assert!(last.style.italic);
+        assert_eq!(color_hex(&doc, last.style.color), "#FF0000");
+    }
+
+    #[test]
+    fn fields_braces_and_unknown_names() {
+        let file = BgiFile::default();
+        let mut notes = Vec::new();
+        let map = FieldMap::new(&file, &mut notes);
+        assert_eq!(map.replace("<cpu> {x}", &mut notes), "{CPU} {{x}}");
+        assert_eq!(map.replace("<Nope>", &mut notes), "<Nope>");
+        assert_eq!(notes.len(), 1);
+    }
+
+    #[test]
+    fn colour_background_and_opaque_box() {
+        let bytes = [
+            number("Background", 0x0080_4020), // COLORREF: blue 0x80, green 0x40, red 0x20
+            number("WallpaperUser", 0),
+            number("OpaqueTextBox", 1),
+            text("RTF", r"{\rtf1 A}"),
+        ]
+        .concat();
+        let Import { config, .. } = import(&bytes).unwrap();
+        assert_eq!(config.background.mode, "Color");
+        assert_eq!(config.background.color, "#204080");
+        assert_eq!(config.panel_color, "#FF204080");
+    }
+
+    #[test]
+    fn line_styles_differ_from_the_first_line() {
+        let rtf = r"{\rtf1{\fonttbl{\f0 Arial;}{\f1 Consolas;}}\fs20 A:\tab one\par \f1\fs28 B:\tab two\par}";
+        let bytes = [text("RTF", rtf)].concat();
+        let Import { config, .. } = import(&bytes).unwrap();
+        assert_eq!(config.font, "Arial");
+        let style = config.lines[1].style.clone().unwrap();
+        assert_eq!(style.font.as_deref(), Some("Consolas"));
+        assert_eq!(style.font_size, Some(14.0));
+    }
+
+    /// Checks a real `.bgi` file: `BGI_FILE=path cargo test bgi -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_file_from_env() {
+        let path = std::env::var("BGI_FILE").expect("set BGI_FILE to a .bgi file");
+        let Import { config, notes } = import(&std::fs::read(path).unwrap()).unwrap();
+        println!("{}\n{notes:#?}", config.to_json());
+    }
+}

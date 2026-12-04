@@ -82,6 +82,11 @@ No, only the desktop wallpaper.
 **Something isn't working.**
 Look in `%LOCALAPPDATA%\DeskInfo\deskinfo.log`. Every redraw and error is logged there.
 
+**Can I use my BgInfo `.bgi` file?**
+Yes. In the settings app, click **Open…** and choose it. It's converted (your `.bgi` isn't
+changed) and saved as a DeskInfo profile. Details are in
+[docs/configuration.md](docs/configuration.md#using-your-bginfo-bgi-files).
+
 **Can I deploy one config to many PCs?**
 Yes. Put `config.json` next to `DeskInfo.exe`, and every PC running that copy uses it.
 

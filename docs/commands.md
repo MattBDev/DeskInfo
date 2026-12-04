@@ -20,7 +20,8 @@ DeskInfo.exe --info               Show the current values in a window
 DeskInfo.exe --info-json          Print the current values as JSON
 DeskInfo.exe --tokens [--json]    List the available {Fields}
 DeskInfo.exe --fonts              List installed font families
-DeskInfo.exe --config file.json   Use a specific config file (a "profile"); combines with any command
+DeskInfo.exe --config file.json   Use a specific config file (a "profile"); combines with any command.
+                                  A BgInfo .bgi file works too (see configuration.md)
 DeskInfo.exe --version
 DeskInfo.exe --help                Show this list (also -h or /?)
 ```
