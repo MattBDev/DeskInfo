@@ -62,6 +62,13 @@ features map to DeskInfo, are in [docs/configuration.md](docs/configuration.md).
 
 ## FAQ
 
+**I double-clicked DeskInfo.exe, the wallpaper changed, and then it disappeared. Is that right?**
+Yes. Run on its own, it draws the info once and exits, like BgInfo. The wallpaper stays. To keep
+it up to date when you dock, undock or change networks, turn on **Keep it up to date** on the
+settings app's **Behavior** page (or run `DeskInfo.exe --install --watch`). Then one
+`DeskInfo.exe` stays running, using about 1.4 MB of memory, and a second one appears for a
+moment each time it redraws.
+
 **My Windows Spotlight or slideshow stopped changing.**
 Any fixed wallpaper turns those off, whether from BgInfo or DeskInfo. DeskInfo uses the picture
 that was showing when it first ran.

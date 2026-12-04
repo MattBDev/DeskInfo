@@ -42,7 +42,7 @@ DeskInfo.exe --help                Show this list (also -h or /?)
 - **`--recapture`**: use this if DeskInfo captured the wrong "original" wallpaper, for example an
   old BgInfo bitmap. Set your real wallpaper, then run `DeskInfo.exe --recapture`.
 - **`--redraw <reasons>`** is internal: the watcher uses it to run each redraw in a short-lived
-  process.
+  process. That's why you may briefly see two `DeskInfo.exe` in Task Manager while it redraws.
 
 ## Exit codes and errors
 
