@@ -507,6 +507,9 @@ const BUILT_IN_FIELDS: &[(&str, &str)] = &[
 ];
 
 /// The first character of a custom field's definition says what kind it is.
+/// `WallpaperPos` when "Wallpaper Position" is "None": no picture, only the colour.
+const WALLPAPER_POS_NONE: u32 = 0;
+
 /// Worked out from sample files; `4` is probably "VB Script file" but hasn't been seen yet.
 const USER_FIELD_REGISTRY: char = '0';
 const USER_FIELD_FILE_VERSION: char = '1';
@@ -527,6 +530,7 @@ const POSITIONS: &[(u32, &str)] = &[
     (1019, "TopLeft"),
     (1020, "TopRight"), // BgInfo's default; seen in a default file, not set on purpose
     (1021, "BottomLeft"),
+    (1026, "TopCenter"),
     (1028, "Center"),
 ];
 
@@ -623,9 +627,12 @@ fn convert_background(file: &BgiFile, config: &mut Config, notes: &mut Vec<Strin
     let (r, g, b) = (color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF);
     let rgb = format!("{r:02X}{g:02X}{b:02X}");
     let image = file.text("Wallpaper").trim();
+    // "Wallpaper Position: None" (0) means no picture, only the background colour. BgInfo still
+    // remembers the picture's path, so the path alone doesn't say a picture is used.
+    let no_picture = file.number("WallpaperPos") == Some(WALLPAPER_POS_NONE);
     if file.number("WallpaperUser") == Some(1) {
         config.background.mode = "Wallpaper".into();
-    } else if !image.is_empty() {
+    } else if !image.is_empty() && !no_picture {
         config.background.mode = "Image".into();
         config.background.image = image.to_string();
         notes.push(
@@ -955,6 +962,27 @@ User Name:\tab\protect <User Name>\protect0\par
         assert_eq!(config.position, "Center");
         // The unknown kind is reported twice: once as a custom field, once as an unknown name.
         assert_eq!(notes.len(), 2, "{notes:?}");
+    }
+
+    #[test]
+    fn wallpaper_position_none_means_colour_only() {
+        let bytes = [
+            number("Background", 0),
+            number("Position", 1026),
+            text(
+                "Wallpaper",
+                "C:\\WINDOWS\\web\\wallpaper\\Windows\\img0.jpg",
+            ),
+            number("WallpaperPos", 0),
+            number("WallpaperUser", 0),
+            text("RTF", r"{\rtf1 A}"),
+        ]
+        .concat();
+        let Import { config, notes } = import(&bytes).unwrap();
+        assert_eq!(config.background.mode, "Color");
+        assert_eq!(config.background.color, "#000000");
+        assert_eq!(config.position, "TopCenter");
+        assert!(notes.is_empty(), "{notes:?}");
     }
 
     #[test]
