@@ -8,10 +8,14 @@ use crate::app::*;
 impl Settings {
     pub(in crate::app) fn layout_page(&self, ctx: &mut ViewContext<Self>) -> View {
         let c = &self.cfg;
-        let pos = POSITIONS
-            .iter()
-            .position(|p| p.0.eq_ignore_ascii_case(&c.position))
-            .unwrap_or(2);
+        // Which radio button is selected. Unknown text falls back to the default, "TopRight".
+        let index_of = |name: &str| {
+            POSITIONS
+                .iter()
+                .position(|p| p.0.eq_ignore_ascii_case(name))
+        };
+        let default = index_of("TopRight").unwrap_or(0);
+        let pos = index_of(&c.position).unwrap_or(default);
         StackPanel::new()
             .spacing(12.0)
             .children(vec![
@@ -21,8 +25,8 @@ impl Settings {
                         .max_columns(3)
                         .items_source(POSITIONS.iter().map(|p| p.1))
                         .selected_index(pos)
-                        .on_selection_changed(ctx.callback(|s: Option<usize>| {
-                            let v = POSITIONS[s.unwrap_or(2)].0.to_string();
+                        .on_selection_changed(ctx.callback(move |s: Option<usize>| {
+                            let v = POSITIONS[s.unwrap_or(default)].0.to_string();
                             edit(move |c| c.position = v.clone())
                         }))
                         .into(),

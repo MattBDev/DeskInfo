@@ -70,15 +70,19 @@ const PAGES: [(Page, &str, &str, Symbol); 5] = [
 
 // The choices shown in drop-down lists. The first text is what's saved in the config; for
 // POSITIONS the second is what the user sees.
+//
+// POSITIONS is shown as a 3 x 3 grid of radio buttons that mirrors the screen. WinUI fills that
+// grid one *column* at a time (top to bottom, then the next column), so the list goes column by
+// column: the left column first, then the middle, then the right.
 const POSITIONS: [(&str, &str); 9] = [
     ("TopLeft", "Top left"),
-    ("TopCenter", "Top center"),
-    ("TopRight", "Top right"),
     ("CenterLeft", "Center left"),
-    ("Center", "Center"),
-    ("CenterRight", "Center right"),
     ("BottomLeft", "Bottom left"),
+    ("TopCenter", "Top center"),
+    ("Center", "Center"),
     ("BottomCenter", "Bottom center"),
+    ("TopRight", "Top right"),
+    ("CenterRight", "Center right"),
     ("BottomRight", "Bottom right"),
 ];
 const ALIGNS: [&str; 3] = ["Left", "Center", "Right"];
