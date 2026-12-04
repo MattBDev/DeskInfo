@@ -124,7 +124,7 @@ What's converted:
 | Opaque text box | An opaque panel in the background colour (otherwise no panel) |
 
 Not converted yet: the other three positions (a note tells you to set it on the Layout page),
-BgInfo's multi-monitor setting (DeskInfo draws on all monitors unless you change it), the other wallpaper positions (fill, fit, tile...), database logging, and VB
-Script custom fields. If you have `.bgi` files that use those, sending one along helps add them.
-BgInfo's "compensate for the taskbar" option isn't needed: DeskInfo always keeps the text clear
-of the taskbar.
+BgInfo's multi-monitor setting (DeskInfo draws on all monitors unless you change it), the other
+wallpaper positions (fill, fit, tile...), database logging, and VB Script custom fields. If you
+have `.bgi` files that use those, sending one along helps add them. BgInfo's "compensate for the
+taskbar" option isn't needed: DeskInfo always keeps the text clear of the taskbar.
