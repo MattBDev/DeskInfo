@@ -115,15 +115,16 @@ What's converted:
 | Each line of text | A line: the text before the first tab is the label, the rest is the value |
 | Built-in fields such as `<IP Address>` | The matching field, such as `{IPv4}` |
 | Custom fields: registry value, environment variable, WMI query, file contents, file version, file time stamp | `{reg:...}`, `{env:...}`, `{wmiq:...}`, `{file:...}`, `{fileversion:...}`, `{filetime:...}` |
-| Position: top left, top center, top right, bottom left, center | `position` |
+| Position: top left, top center, top right, center, center right, bottom left | `position` |
+| Limit lines to N inches wide (when not the default 22) | `textWidthLimit` |
 | Font, size, colour, bold (from the first line) | `font`, `fontSize`, `labelColor`, `valueColor`, `valueBold` |
 | Lines styled differently from the first | A per-line `style` |
 | Empty lines | Spacers |
-| Copy user's wallpaper / image / colour (Wallpaper Position "None" = colour only) | `background` |
+| Copy user's wallpaper / image / colour (Wallpaper Position "None" = colour only, "Center" = centred picture) | `background` |
 | Opaque text box | An opaque panel in the background colour (otherwise no panel) |
 
-Not converted yet: the other four positions (a note tells you to set it on the Layout page),
-BgInfo's multi-monitor setting (DeskInfo draws on all monitors unless you change it), the wallpaper's fill/fit setting, database logging, and VB
+Not converted yet: the other three positions (a note tells you to set it on the Layout page),
+BgInfo's multi-monitor setting (DeskInfo draws on all monitors unless you change it), the other wallpaper positions (fill, fit, tile...), database logging, and VB
 Script custom fields. If you have `.bgi` files that use those, sending one along helps add them.
 BgInfo's "compensate for the taskbar" option isn't needed: DeskInfo always keeps the text clear
 of the taskbar.

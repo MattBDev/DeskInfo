@@ -509,6 +509,13 @@ const BUILT_IN_FIELDS: &[(&str, &str)] = &[
 /// The first character of a custom field's definition says what kind it is.
 /// `WallpaperPos` when "Wallpaper Position" is "None": no picture, only the colour.
 const WALLPAPER_POS_NONE: u32 = 0;
+/// Other "Wallpaper Position" values seen in sample files, and DeskInfo's matching `imagePosition`.
+const WALLPAPER_POSITIONS: &[(u32, &str)] = &[(1, "Center")];
+
+/// "Limit lines to N inches wide" is stored in twips: 1/1440 of an inch. BgInfo's default is 22
+/// inches, which is wider than any screen, so it's left as "no limit".
+const TWIPS_PER_INCH: u32 = 1440;
+const DEFAULT_TEXT_WIDTH_TWIPS: u32 = 22 * TWIPS_PER_INCH;
 
 /// Worked out from sample files; `4` is probably "VB Script file" but hasn't been seen yet.
 const USER_FIELD_REGISTRY: char = '0';
@@ -532,6 +539,7 @@ const POSITIONS: &[(u32, &str)] = &[
     (1021, "BottomLeft"),
     (1026, "TopCenter"),
     (1028, "Center"),
+    (1029, "CenterRight"),
 ];
 
 /// Step 3: turns the records into a DeskInfo config.
@@ -601,6 +609,14 @@ fn convert(file: &BgiFile) -> Import {
 
     convert_background(file, &mut config, &mut notes);
 
+    // DeskInfo's limit is in pixels at 100 % scaling, which is 96 per inch.
+    if let Some(twips) = file.number("TextWidth2")
+        && twips != DEFAULT_TEXT_WIDTH_TWIPS
+        && twips > 0
+    {
+        config.text_width_limit = (twips as f32 / TWIPS_PER_INCH as f32 * 96.0).round();
+    }
+
     let position = file.number("Position");
     match POSITIONS.iter().find(|(id, _)| Some(*id) == position) {
         Some((_, name)) => config.position = name.to_string(),
@@ -635,11 +651,18 @@ fn convert_background(file: &BgiFile, config: &mut Config, notes: &mut Vec<Strin
     } else if !image.is_empty() && !no_picture {
         config.background.mode = "Image".into();
         config.background.image = image.to_string();
-        notes.push(
-            "The wallpaper's position (fill, fit, tile...) wasn't converted. Check it on the \
-             Background page."
-                .into(),
-        );
+        let position = file.number("WallpaperPos");
+        match WALLPAPER_POSITIONS
+            .iter()
+            .find(|(id, _)| Some(*id) == position)
+        {
+            Some((_, name)) => config.background.image_position = name.to_string(),
+            None => notes.push(
+                "The wallpaper's position (fill, fit, tile...) wasn't converted. Check it on the \
+                 Background page."
+                    .into(),
+            ),
+        }
     } else {
         config.background.mode = "Color".into();
     }
@@ -982,6 +1005,27 @@ User Name:\tab\protect <User Name>\protect0\par
         assert_eq!(config.background.mode, "Color");
         assert_eq!(config.background.color, "#000000");
         assert_eq!(config.position, "TopCenter");
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn centred_picture_width_limit_and_centre_right() {
+        let bytes = [
+            number("Background", 0x0098_4E00), // Windows XP blue
+            number("Position", 1029),
+            number("TextWidth2", 5 * TWIPS_PER_INCH),
+            text("Wallpaper", "C:\\pic.jpg"),
+            number("WallpaperPos", 1),
+            number("WallpaperUser", 0),
+            text("RTF", r"{\rtf1 A}"),
+        ]
+        .concat();
+        let Import { config, notes } = import(&bytes).unwrap();
+        assert_eq!(config.position, "CenterRight");
+        assert_eq!(config.background.mode, "Image");
+        assert_eq!(config.background.image_position, "Center");
+        assert_eq!(config.background.color, "#004E98");
+        assert_eq!(config.text_width_limit, 480.0);
         assert!(notes.is_empty(), "{notes:?}");
     }
 
