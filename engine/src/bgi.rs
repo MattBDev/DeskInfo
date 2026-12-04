@@ -515,6 +515,12 @@ const USER_FIELD_ENVIRONMENT: char = '3';
 const USER_FIELD_FILE_TIME: char = '5';
 const USER_FIELD_WMI_QUERY: char = '6';
 
+// `Monitor` is deliberately not converted. Sample files show it holds the "monitor located at"
+// button from BgInfo's Multiple Monitor dialog (1027, 1028, 1029 for middle-left, middle,
+// middle-right), or 1115/1116 when that dialog wasn't used. Files saved with "Primary display
+// monitor" and with "All display monitors" were byte-for-byte identical, so the choice DeskInfo
+// would need isn't in the file. DeskInfo keeps its default: all monitors.
+
 /// BgInfo's `Position` value is the ID of the radio button picked in its Position dialog.
 /// Each pair below was seen in a sample file, except where marked.
 const POSITIONS: &[(u32, &str)] = &[
