@@ -507,8 +507,22 @@ const BUILT_IN_FIELDS: &[(&str, &str)] = &[
 ];
 
 /// The first character of a custom field's definition says what kind it is.
+/// Worked out from sample files; `4` is probably "VB Script file" but hasn't been seen yet.
 const USER_FIELD_REGISTRY: char = '0';
+const USER_FIELD_FILE_VERSION: char = '1';
+const USER_FIELD_FILE_CONTENTS: char = '2';
 const USER_FIELD_ENVIRONMENT: char = '3';
+const USER_FIELD_FILE_TIME: char = '5';
+const USER_FIELD_WMI_QUERY: char = '6';
+
+/// BgInfo's `Position` value is the ID of the radio button picked in its Position dialog.
+/// Each pair below was seen in a sample file, except where marked.
+const POSITIONS: &[(u32, &str)] = &[
+    (1019, "TopLeft"),
+    (1020, "TopRight"), // BgInfo's default; seen in a default file, not set on purpose
+    (1021, "BottomLeft"),
+    (1028, "Center"),
+];
 
 /// Step 3: turns the records into a DeskInfo config.
 fn convert(file: &BgiFile) -> Import {
@@ -577,11 +591,15 @@ fn convert(file: &BgiFile) -> Import {
 
     convert_background(file, &mut config, &mut notes);
 
-    notes.push(
-        "The panel position wasn't converted (BgInfo stores it in a form DeskInfo can't read \
-         yet). Choose it on the Layout page."
-            .into(),
-    );
+    let position = file.number("Position");
+    match POSITIONS.iter().find(|(id, _)| Some(*id) == position) {
+        Some((_, name)) => config.position = name.to_string(),
+        None => notes.push(
+            "The panel position wasn't converted (DeskInfo doesn't know this BgInfo position \
+             yet). Choose it on the Layout page."
+                .into(),
+        ),
+    }
     if !file.text("Database").trim().is_empty() {
         notes.push(format!(
             "BgInfo's database logging ({}) wasn't converted. DeskInfo can export to a CSV or \
@@ -723,6 +741,10 @@ impl FieldMap {
             let token = match kind {
                 Some(USER_FIELD_REGISTRY) => format!("{{reg:{rest}}}"),
                 Some(USER_FIELD_ENVIRONMENT) => format!("{{env:{rest}}}"),
+                Some(USER_FIELD_FILE_VERSION) => format!("{{fileversion:{rest}}}"),
+                Some(USER_FIELD_FILE_CONTENTS) => format!("{{file:{rest}}}"),
+                Some(USER_FIELD_FILE_TIME) => format!("{{filetime:{rest}}}"),
+                Some(USER_FIELD_WMI_QUERY) => format!("{{wmiq:{rest}}}"),
                 _ => {
                     notes.push(format!(
                         "The custom field <{name}> uses a kind of BgInfo field DeskInfo can't \
@@ -892,8 +914,49 @@ User Name:\tab\protect <User Name>\protect0\par
         assert_eq!(config.title, "");
         assert_eq!(config.background.mode, "Wallpaper");
         assert_eq!(config.panel_color, "#00000000");
-        // Only the position note: everything else converted.
-        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(config.position, "TopRight");
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn every_custom_field_kind_and_position() {
+        let rtf =
+            r"{\rtf1 V:\tab <V>\par C:\tab <C>\par T:\tab <T>\par W:\tab <W>\par S:\tab <S>\par}";
+        let bytes = [
+            number("Position", 1028),
+            text("RTF", rtf),
+            record("UserFields", GROUP_START, &[]),
+            text("V", "1C:\\Windows\\System32\\notepad.exe"),
+            text("C", "2C:\\Windows\\win.ini"),
+            text("T", "5C:\\Windows\\win.ini"),
+            text("W", "6SELECT Manufacturer FROM Win32_ComputerSystem"),
+            text("S", "9C:\\unknown.vbs"),
+            record("", GROUP_END, &[]),
+        ]
+        .concat();
+        let Import { config, notes } = import(&bytes).unwrap();
+        let values: Vec<&str> = config.lines.iter().map(|l| l.value.as_str()).collect();
+        assert_eq!(
+            values,
+            [
+                "{fileversion:C:\\Windows\\System32\\notepad.exe}",
+                "{file:C:\\Windows\\win.ini}",
+                "{filetime:C:\\Windows\\win.ini}",
+                "{wmiq:SELECT Manufacturer FROM Win32_ComputerSystem}",
+                "<S>",
+            ]
+        );
+        assert_eq!(config.position, "Center");
+        // The unknown kind is reported twice: once as a custom field, once as an unknown name.
+        assert_eq!(notes.len(), 2, "{notes:?}");
+    }
+
+    #[test]
+    fn unknown_position_keeps_the_default_and_says_so() {
+        let bytes = [number("Position", 9999), text("RTF", r"{\rtf1 A}")].concat();
+        let Import { config, notes } = import(&bytes).unwrap();
+        assert_eq!(config.position, "TopRight");
+        assert_eq!(notes.len(), 1);
     }
 
     #[test]
