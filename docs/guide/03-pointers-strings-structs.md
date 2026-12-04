@@ -106,6 +106,9 @@ and they keep reading whatever memory comes next.
 
 ### UTF-8 and UTF-16, from the start
 
+This is the short version. For the full story from zero, with history and worked examples, see
+[Text in computers: Unicode, UTF-8 and UTF-16 from zero](text-encoding.md).
+
 Computers only store numbers, so text is stored in two steps:
 
 1. **Every character gets a number**, called its *code point*. `A` is 65, `é` is 233, `€` is

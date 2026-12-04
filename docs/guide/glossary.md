@@ -1,16 +1,20 @@
 # Glossary
 
-One line each. The chapter in brackets explains it more fully.
+One line each. The chapter in brackets explains it more fully; [T] is
+[Text in computers, from zero](text-encoding.md).
 
 | Term | Meaning |
 |---|---|
+| **ASCII** | The 1963 table of 128 characters (English letters, digits, punctuation); the first 128 Unicode code points. [T] |
+| **BOM (byte order mark)** | The character `U+FEFF` at the start of a file, saying which byte order its UTF-16 uses. [T] |
 | **Borrow** (`&x`, `&mut x`) | Using a value without owning it; Rust checks it can't outlive the owner. [2] |
 | **BSTR** | COM's string type: UTF-16 with its length stored in front. [3] |
+| **Byte order / endianness** | Which byte of a multi-byte number comes first. Windows is little-endian: low byte first. [T] |
 | **Callback** | A function you hand over for someone else to call later, like a Java listener. [4] |
 | **`cbSize`** | "Count of bytes": a struct's first field, set to its own size so Windows knows its version. [3] |
 | **CI** | Continuous integration: every push is built and tested automatically. [7] |
 | **Clippy** | Rust's linter. [7] |
-| **Code point** | The number Unicode gives a character: `A` = 65, `€` = 8364. [3] |
+| **Code point** | The number Unicode gives a character: `A` = 65, `€` = 8364. [3], [T] |
 | **Closure** | An anonymous function that can use variables from around it; Rust's lambda. [2] |
 | **COM** | Component Object Model: how Windows hands out objects through interfaces. [4] |
 | **Crate** | A Rust package (like a Maven artifact or a pip package). `engine` and `settings` are crates. |
@@ -22,7 +26,7 @@ One line each. The chapter in brackets explains it more fully.
 | **DLL** | A file of shared code loaded into programs, like a `.jar`. [4] |
 | **DPI** | Dots per inch: how dense a screen's pixels are. 96 = 100 % scaling. [4] |
 | **Enum (Rust)** | A type that's one of several cases, each of which can carry data. [2] |
-| **Encoding** | The rule for storing code points as bytes, e.g. UTF-8 or UTF-16. [3] |
+| **Encoding** | The rule for storing code points as bytes, e.g. UTF-8 or UTF-16. [3], [T] |
 | **Event (Windows)** | A handle that's signalled or not; threads can sleep until it's signalled. [4] |
 | **Event loop / message loop** | Wait for something to happen, handle it, repeat. [4] |
 | **FILETIME** | Time as 100-nanosecond steps since 1601, in two 32-bit halves. (`win.rs`) |
@@ -34,6 +38,7 @@ One line each. The chapter in brackets explains it more fully.
 | **`match`** | A `switch` that must handle every case. [2] |
 | **Message (Windows)** | A notification sent to a window, like `WM_DISPLAYCHANGE`. [4] |
 | **Message (settings app)** | A `Msg` value a control sends when the user does something. [6] |
+| **Mojibake** | Garbled text such as `cafÃ©`, caused by decoding bytes with the wrong encoding. [T] |
 | **Module** | A Rust file or folder of code, with its own private items. [2] |
 | **`Option<T>`** | `Some(value)` or `None`: Rust's replacement for null. [2] |
 | **Out parameter** | A struct you pass by address for a function to fill in. [3] |
@@ -46,15 +51,16 @@ One line each. The chapter in brackets explains it more fully.
 | **Slice** (`&str`, `&[T]`) | A borrowed view into part of a string or list. [2] |
 | **Smoke test** | A quick end-to-end run of the real program to check nothing is badly broken. [7] |
 | **Struct** | A named bundle of fields. [2], [3] |
-| **Surrogate pair** | Two 16-bit UTF-16 units that together make one rare character, like an emoji. [3] |
+| **Surrogate pair** | Two 16-bit UTF-16 units that together make one rare character, like an emoji. [3], [T] |
 | **SYSTEMTIME** | A date and time as separate year/month/day/... fields. (`win.rs`) |
 | **Thread** | One line of execution inside a process. [4] |
 | **Token** | A `{Name}` in a line's value that's replaced with real information. [5] |
 | **Trait** | Rust's interface. [2] |
+| **Unicode** | One worldwide list giving every character a number (code point). Not an encoding by itself. [T] |
 | **Union** | Several fields sharing the same memory, with a tag saying which is valid. [3] |
 | **`unsafe`** | A block where Rust lets you call C and use raw pointers, on your promise it's correct. [2] |
-| **UTF-16 / "wide"** | An encoding with 2 bytes per character (4 for emoji); what Windows and Java's `char` use. [3] |
-| **UTF-8** | An encoding with 1 to 4 bytes per character; plain English is 1 byte. What Rust, Linux and the web use. [3] |
+| **UTF-16 / "wide"** | An encoding with 2 bytes per character (4 for emoji); what Windows and Java's `char` use. [3], [T] |
+| **UTF-8** | An encoding with 1 to 4 bytes per character; plain English is 1 byte. What Rust, Linux and the web use. [3], [T] |
 | **Vec** | A growable list, like `ArrayList`. [2] |
 | **WIC** | Windows Imaging Component: reads and writes image files. [4] |
 | **Window procedure** | The function that handles a window's messages. [4] |
@@ -67,3 +73,4 @@ One line each. The chapter in brackets explains it more fully.
 [5]: 05-one-redraw-step-by-step.md
 [6]: 06-settings-app.md
 [7]: 07-tests-and-ci.md
+[T]: text-encoding.md

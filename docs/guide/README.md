@@ -50,6 +50,10 @@ flowchart LR
 7. [Tests and CI](07-tests-and-ci.md): how changes are checked.
 8. [Exercises](08-exercises.md): changes to try, with hints.
 
+Side trip: never really understood Unicode, UTF-8 or UTF-16? Read
+[Text in computers, from zero](text-encoding.md) before chapter 3. It assumes you know nothing
+about text encoding and includes the history of how we ended up with two encodings.
+
 Look up unfamiliar words in the [glossary](glossary.md).
 
 ## Where to start in the code
