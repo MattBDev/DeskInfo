@@ -115,16 +115,24 @@ What's converted:
 | Each line of text | A line: the text before the first tab is the label, the rest is the value |
 | Built-in fields such as `<IP Address>` | The matching field, such as `{IPv4}` |
 | Custom fields: registry value, environment variable, WMI query, file contents, file version, file time stamp | `{reg:...}`, `{env:...}`, `{wmiq:...}`, `{file:...}`, `{fileversion:...}`, `{filetime:...}` |
-| Position: top left, top center, top right, center, center right, bottom left | `position` |
+| Position: all nine | `position` |
+| Multiple monitors: primary only, or all | `monitors` |
 | Limit lines to N inches wide (when not the default 22) | `textWidthLimit` |
 | Font, size, colour, bold (from the first line) | `font`, `fontSize`, `labelColor`, `valueColor`, `valueBold` |
-| Lines styled differently from the first | A per-line `style` |
+| Lines styled differently from the first, and centred or right-aligned lines | A per-line `style` |
 | Empty lines | Spacers |
-| Copy user's wallpaper / image / colour (Wallpaper Position "None" = colour only, "Center" = centred picture) | `background` |
+| Copy user's wallpaper / image / colour, and every Wallpaper Position ("None" = colour only, center, tile, stretch, fit, fill, span) | `background` |
 | Opaque text box | An opaque panel in the background colour (otherwise no panel) |
 
-Not converted yet: the other three positions (a note tells you to set it on the Layout page),
-BgInfo's multi-monitor setting (DeskInfo draws on all monitors unless you change it), the other
-wallpaper positions (fill, fit, tile...), database logging, and VB Script custom fields. If you
-have `.bgi` files that use those, sending one along helps add them. BgInfo's "compensate for the
-taskbar" option isn't needed: DeskInfo always keeps the text clear of the taskbar.
+Not converted, with a note telling you what to do instead:
+
+- **A monitor picked by its location** ("monitor located at..."): DeskInfo draws on all
+  monitors or only the primary one, so it's set to all.
+- **Database logging:** DeskInfo writes a CSV or JSON file instead of an Access, Excel or text
+  log. Turn it on on the Behavior page.
+- **VB Script custom fields:** an imported file never runs a script by itself. Rewrite the
+  script in PowerShell and add it with `{script:...}`.
+
+Ignored because DeskInfo doesn't need them: BgInfo's desktop and bitmap settings, and "compensate
+for the taskbar" (DeskInfo always keeps the text clear of the taskbar). Every setting in a
+`.bgi` file, and what DeskInfo does with it, is in [The `.bgi` file format](bgi-format.md).

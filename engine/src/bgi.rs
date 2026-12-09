@@ -1,5 +1,7 @@
 //! # Reading BgInfo `.bgi` files
 //!
+//! The full format, setting by setting, is in `docs/bgi-format.md`.
+//!
 //! BgInfo saves its settings in a `.bgi` file. The format isn't documented, but it turns out to
 //! be a straight copy of BgInfo's registry settings, one value after another. Every value is a
 //! **record**:
@@ -258,6 +260,8 @@ struct Run {
 #[derive(Debug, Default)]
 struct RtfDocument {
     paragraphs: Vec<Vec<Run>>,
+    /// Each paragraph's alignment ("Left", "Center" or "Right"), in the same order.
+    alignments: Vec<&'static str>,
     /// (font number, font name).
     fonts: Vec<(i32, String)>,
     /// The colour table. `None` is "automatic" (RTF's default text colour).
@@ -281,6 +285,8 @@ struct GroupState {
     style: RunStyle,
     /// `\ucN`: how many fallback characters follow each `\u` code point.
     unicode_skip: usize,
+    /// Paragraph alignment: `\ql`, `\qc` or `\qr`, until `\pard` resets it.
+    align: &'static str,
 }
 
 /// The parser's working state while it walks through the RTF.
@@ -333,6 +339,7 @@ impl RtfParser {
             self.doc
                 .paragraphs
                 .push(std::mem::take(&mut self.paragraph));
+            self.doc.alignments.push(self.state.align);
         }
     }
 
@@ -369,6 +376,9 @@ impl RtfParser {
                     _ => *b = v,
                 }
             }
+            "pard" | "ql" => self.state.align = "Left",
+            "qc" => self.state.align = "Center",
+            "qr" => self.state.align = "Right",
             "uc" => self.state.unicode_skip = param.unwrap_or(1).max(0) as usize,
             "u" => {
                 // \u takes a signed 16-bit number, so characters above 32767 come out negative.
@@ -400,6 +410,7 @@ fn parse_rtf(rtf: &str) -> RtfDocument {
             destination: Destination::Text,
             style: RunStyle::default(),
             unicode_skip: 1,
+            align: "Left",
         },
         stack: Vec::new(),
         paragraph: Vec::new(),
@@ -470,6 +481,7 @@ fn parse_rtf(rtf: &str) -> RtfDocument {
     }
     if !p.paragraph.is_empty() {
         p.doc.paragraphs.push(p.paragraph);
+        p.doc.alignments.push(p.state.align);
     }
     p.doc
 }
@@ -506,41 +518,56 @@ const BUILT_IN_FIELDS: &[(&str, &str)] = &[
     ("Volumes", "{Volumes}"),
 ];
 
-/// The first character of a custom field's definition says what kind it is.
+// The numbers below come from docs/bgi-format.md, where each one was confirmed by changing one
+// setting in BgInfo, saving, and comparing the files.
+
 /// `WallpaperPos` when "Wallpaper Position" is "None": no picture, only the colour.
 const WALLPAPER_POS_NONE: u32 = 0;
-/// Other "Wallpaper Position" values seen in sample files, and DeskInfo's matching `imagePosition`.
-const WALLPAPER_POSITIONS: &[(u32, &str)] = &[(1, "Center")];
+/// The other "Wallpaper Position" choices (the drop-down's index) and DeskInfo's `imagePosition`.
+const WALLPAPER_POSITIONS: &[(u32, &str)] = &[
+    (1, "Center"),
+    (2, "Tile"),
+    (3, "Stretch"),
+    (4, "Fit"),
+    (5, "Fill"),
+    (6, "Span"),
+];
 
 /// "Limit lines to N inches wide" is stored in twips: 1/1440 of an inch. BgInfo's default is 22
 /// inches, which is wider than any screen, so it's left as "no limit".
 const TWIPS_PER_INCH: u32 = 1440;
 const DEFAULT_TEXT_WIDTH_TWIPS: u32 = 22 * TWIPS_PER_INCH;
 
-/// Worked out from sample files; `4` is probably "VB Script file" but hasn't been seen yet.
+/// The first character of a custom field's definition says what kind it is.
 const USER_FIELD_REGISTRY: char = '0';
 const USER_FIELD_FILE_VERSION: char = '1';
 const USER_FIELD_FILE_CONTENTS: char = '2';
 const USER_FIELD_ENVIRONMENT: char = '3';
+/// VB Script. These fields aren't converted: an imported file shouldn't run a script on its own.
+const USER_FIELD_VB_SCRIPT: char = '4';
 const USER_FIELD_FILE_TIME: char = '5';
 const USER_FIELD_WMI_QUERY: char = '6';
 
-// `Monitor` is deliberately not converted. Sample files show it holds the "monitor located at"
-// button from BgInfo's Multiple Monitor dialog (1027, 1028, 1029 for middle-left, middle,
-// middle-right), or 1115/1116 when that dialog wasn't used. Files saved with "Primary display
-// monitor" and with "All display monitors" were byte-for-byte identical, so the choice DeskInfo
-// would need isn't in the file. DeskInfo keeps its default: all monitors.
-
-/// BgInfo's `Position` value is the ID of the radio button picked in its Position dialog.
-/// Each pair below was seen in a sample file, except where marked.
+/// BgInfo's `Position` value is the ID of the radio button picked in its 3 x 3 "Locate on
+/// screen" grid. The IDs aren't in grid order: the corners were added first.
 const POSITIONS: &[(u32, &str)] = &[
     (1019, "TopLeft"),
-    (1020, "TopRight"), // BgInfo's default; seen in a default file, not set on purpose
-    (1021, "BottomLeft"),
     (1026, "TopCenter"),
+    (1020, "TopRight"),
+    (1027, "CenterLeft"),
     (1028, "Center"),
     (1029, "CenterRight"),
+    (1021, "BottomLeft"),
+    (1030, "BottomCenter"),
+    (1022, "BottomRight"),
 ];
+
+/// BgInfo's `Monitor` value: "Primary display monitor" or "All display monitors". On a PC with
+/// several monitors BgInfo also offers a "Monitor located at" grid; picking a spot there stores
+/// that button's ID instead, and the IDs match the [`POSITIONS`] grid. DeskInfo can't pick a
+/// monitor by where it sits, so those keep "All" and add a note.
+const MONITOR_PRIMARY: u32 = 1115;
+const MONITOR_ALL: u32 = 1116;
 
 /// Step 3: turns the records into a DeskInfo config.
 fn convert(file: &BgiFile) -> Import {
@@ -557,7 +584,7 @@ fn convert(file: &BgiFile) -> Import {
     // Each paragraph becomes a line: the text before the first tab is the label, the rest is
     // the value.
     let mut base: Option<(RunStyle, RunStyle)> = None;
-    for paragraph in &doc.paragraphs {
+    for (index, paragraph) in doc.paragraphs.iter().enumerate() {
         let text: String = paragraph.iter().map(|r| r.text.as_str()).collect();
         if text.trim().is_empty() {
             config.lines.push(Line {
@@ -589,6 +616,10 @@ fn convert(file: &BgiFile) -> Import {
                 }
             }
         }
+        let align = doc.alignments.get(index).copied().unwrap_or("Left");
+        if align != "Left" {
+            line.style.get_or_insert_with(LineStyle::default).align = Some(align.into());
+        }
         config.lines.push(line);
     }
     // BgInfo files usually end with an empty paragraph, and a gap at the edges means nothing.
@@ -617,23 +648,71 @@ fn convert(file: &BgiFile) -> Import {
         config.text_width_limit = (twips as f32 / TWIPS_PER_INCH as f32 * 96.0).round();
     }
 
-    let position = file.number("Position");
-    match POSITIONS.iter().find(|(id, _)| Some(*id) == position) {
-        Some((_, name)) => config.position = name.to_string(),
-        None => notes.push(
-            "The panel position wasn't converted (DeskInfo doesn't know this BgInfo position \
+    if let Some(position) = file.number("Position") {
+        match POSITIONS.iter().find(|(id, _)| *id == position) {
+            Some((_, name)) => config.position = name.to_string(),
+            None => notes.push(
+                "The panel position wasn't converted (DeskInfo doesn't know this BgInfo position \
              yet). Choose it on the Layout page."
-                .into(),
-        ),
+                    .into(),
+            ),
+        }
     }
-    if !file.text("Database").trim().is_empty() {
+    convert_monitor(file, &mut config, &mut notes);
+
+    let database = file.text("Database").trim();
+    if !database.is_empty() {
+        // BgInfo logs to an Access (.mdb), Excel (.xls) or text (.txt) file. DeskInfo writes
+        // CSV or JSON instead, so the setting is described rather than converted.
+        let kind = match Path::new(database)
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("mdb") => "an Access database",
+            Some("xls") => "an Excel workbook",
+            Some("txt") => "a text file",
+            _ => "a database",
+        };
         notes.push(format!(
-            "BgInfo's database logging ({}) wasn't converted. DeskInfo can export to a CSV or \
-             JSON file instead: see the Behavior page.",
-            file.text("Database").trim()
+            "BgInfo logged each run to {kind} ({database}). DeskInfo can write the same \
+             information to a CSV or JSON file instead: turn on the inventory export on the \
+             Behavior page."
         ));
     }
     Import { config, notes }
+}
+
+/// Which monitors to draw on.
+fn convert_monitor(file: &BgiFile, config: &mut Config, notes: &mut Vec<String>) {
+    match file.number("Monitor") {
+        Some(MONITOR_PRIMARY) => config.monitors = "Primary".into(),
+        Some(MONITOR_ALL) | None => config.monitors = "All".into(),
+        Some(other) => {
+            config.monitors = "All".into();
+            let place = POSITIONS
+                .iter()
+                .find(|(id, _)| *id == other)
+                .map(|(_, name)| format!(" (the one at {})", spaced(name)))
+                .unwrap_or_default();
+            notes.push(format!(
+                "BgInfo drew on one particular monitor{place}. DeskInfo draws on all monitors or \
+                 only the primary one, so it was set to all. Change it on the Layout page."
+            ));
+        }
+    }
+}
+
+/// "BottomCenter" as "bottom center".
+fn spaced(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_uppercase() && !out.is_empty() {
+            out.push(' ');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
 }
 
 /// Background: BgInfo can use the user's wallpaper, an image, or a colour.
@@ -775,12 +854,20 @@ impl FieldMap {
             let kind = chars.next();
             let rest = chars.as_str().trim();
             let token = match kind {
-                Some(USER_FIELD_REGISTRY) => format!("{{reg:{rest}}}"),
+                Some(USER_FIELD_REGISTRY) => format!("{{reg:{}}}", without_64_bit_view(rest)),
                 Some(USER_FIELD_ENVIRONMENT) => format!("{{env:{rest}}}"),
                 Some(USER_FIELD_FILE_VERSION) => format!("{{fileversion:{rest}}}"),
                 Some(USER_FIELD_FILE_CONTENTS) => format!("{{file:{rest}}}"),
                 Some(USER_FIELD_FILE_TIME) => format!("{{filetime:{rest}}}"),
                 Some(USER_FIELD_WMI_QUERY) => format!("{{wmiq:{rest}}}"),
+                Some(USER_FIELD_VB_SCRIPT) => {
+                    notes.push(format!(
+                        "The custom field <{name}> runs a VB Script ({rest}). Imported files don't run \
+                         scripts, so it wasn't converted. To show a script's output, rewrite it in \
+                         PowerShell and add {{script:C:\\path\\script.ps1}} on the Content page."
+                    ));
+                    continue;
+                }
                 _ => {
                     notes.push(format!(
                         "The custom field <{name}> uses a kind of BgInfo field DeskInfo can't \
@@ -832,6 +919,17 @@ impl FieldMap {
         }
         out.push_str(&escape_braces(rest));
         out
+    }
+}
+
+/// BgInfo writes `HKEY_LOCAL_MACHINE64\...` when its "64-bit registry view" box is ticked.
+/// DeskInfo is a 64-bit program, so it always reads that view; the `64` is just removed.
+fn without_64_bit_view(path: &str) -> String {
+    match path.split_once('\\') {
+        Some((hive, rest)) if hive.len() > 2 && hive.ends_with("64") => {
+            format!("{}\\{rest}", &hive[..hive.len() - 2])
+        }
+        _ => path.to_string(),
     }
 }
 
@@ -1083,6 +1181,98 @@ User Name:\tab\protect <User Name>\protect0\par
         let style = config.lines[1].style.clone().unwrap();
         assert_eq!(style.font.as_deref(), Some("Consolas"));
         assert_eq!(style.font_size, Some(14.0));
+    }
+
+    #[test]
+    fn all_nine_positions() {
+        for &(id, name) in POSITIONS {
+            let bytes = [number("Position", id), text("RTF", r"{\rtf1 A}")].concat();
+            let Import { config, notes } = import(&bytes).unwrap();
+            assert_eq!(config.position, name);
+            assert!(notes.is_empty(), "{notes:?}");
+        }
+    }
+
+    #[test]
+    fn tiled_picture() {
+        let bytes = [
+            text("Wallpaper", "C:\\pic.jpg"),
+            number("WallpaperPos", 2),
+            number("WallpaperUser", 0),
+            text("RTF", r"{\rtf1 A}"),
+        ]
+        .concat();
+        let Import { config, notes } = import(&bytes).unwrap();
+        assert_eq!(config.background.image_position, "Tile");
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn monitors() {
+        let monitor = |id| {
+            let bytes = [number("Monitor", id), text("RTF", r"{\rtf1 A}")].concat();
+            import(&bytes).unwrap()
+        };
+        let primary = monitor(MONITOR_PRIMARY);
+        assert_eq!(primary.config.monitors, "Primary");
+        assert!(primary.notes.is_empty());
+        let all = monitor(MONITOR_ALL);
+        assert_eq!(all.config.monitors, "All");
+        assert!(all.notes.is_empty());
+        // "Monitor located at" the middle right of the desktop.
+        let located = monitor(1029);
+        assert_eq!(located.config.monitors, "All");
+        assert_eq!(located.notes.len(), 1);
+        assert!(
+            located.notes[0].contains("center right"),
+            "{:?}",
+            located.notes
+        );
+    }
+
+    #[test]
+    fn registry_64_bit_view_and_vb_script() {
+        let rtf = r"{\rtf1 R:\tab <R>\par S:\tab <S>\par}";
+        let bytes = [
+            text("RTF", rtf),
+            record("UserFields", GROUP_START, &[]),
+            text("R", "0HKEY_LOCAL_MACHINE64\\SOFTWARE\\Example\\Value"),
+            text("S", "4C:\\scripts\\info.vbs"),
+            record("", GROUP_END, &[]),
+        ]
+        .concat();
+        let Import { config, notes } = import(&bytes).unwrap();
+        assert_eq!(
+            config.lines[0].value,
+            "{reg:HKEY_LOCAL_MACHINE\\SOFTWARE\\Example\\Value}"
+        );
+        // The VB Script field stays as text, and one note explains why.
+        assert_eq!(config.lines[1].value, "<S>");
+        assert!(notes.iter().any(|n| n.contains("VB Script")), "{notes:?}");
+    }
+
+    #[test]
+    fn paragraph_alignment() {
+        let rtf = r"{\rtf1\pard\qc A:\tab one\par \qr B:\tab two\par \pard C:\tab three\par}";
+        let Import { config, .. } = import(&text("RTF", rtf)).unwrap();
+        let aligns: Vec<Option<&str>> = config
+            .lines
+            .iter()
+            .map(|l| l.style.as_ref().and_then(|s| s.align.as_deref()))
+            .collect();
+        assert_eq!(aligns, [Some("Center"), Some("Right"), None]);
+    }
+
+    #[test]
+    fn database_note_names_the_format() {
+        let bytes = [
+            text("Database", "C:\\logs\\pcs.mdb"),
+            text("RTF", r"{\rtf1 A}"),
+        ]
+        .concat();
+        let Import { notes, .. } = import(&bytes).unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("Access database"), "{notes:?}");
     }
 
     /// Checks a real `.bgi` file: `BGI_FILE=path cargo test bgi -- --ignored --nocapture`.
