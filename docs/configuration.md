@@ -119,7 +119,7 @@ What's converted:
 | Multiple monitors: primary only, or all | `monitors` |
 | Limit lines to N inches wide (when not the default 22) | `textWidthLimit` |
 | Font, size, colour, bold (from the first line) | `font`, `fontSize`, `labelColor`, `valueColor`, `valueBold` |
-| Lines styled differently from the first, and centred or right-aligned lines | A per-line `style` |
+| Lines styled differently from the first, italic or underlined lines, and centred or right-aligned lines | A per-line `style` |
 | Empty lines | Spacers |
 | Copy user's wallpaper / image / colour, and every Wallpaper Position ("None" = colour only, center, tile, stretch, fit, fill, span) | `background` |
 | Opaque text box | An opaque panel in the background colour (otherwise no panel) |
