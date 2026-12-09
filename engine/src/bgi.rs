@@ -606,15 +606,11 @@ fn convert(file: &BgiFile) -> Import {
         };
         if let Some(value_style) = value_style {
             let label_style = label_style.unwrap_or_else(|| value_style.clone());
-            match &base {
-                // The first line sets the panel-wide style.
-                None => base = Some((label_style, value_style)),
-                // Later lines that look different get their own style.
-                Some((base_label, base_value)) => {
-                    line.style =
-                        line_style(&doc, base_label, base_value, &label_style, &value_style)
-                }
-            }
+            // The first line sets the panel-wide style. Lines that look different from it,
+            // and italic or underlined lines (the panel has no such setting), get their own.
+            let (base_label, base_value) =
+                base.get_or_insert_with(|| (label_style.clone(), value_style.clone()));
+            line.style = line_style(&doc, base_label, base_value, &label_style, &value_style);
         }
         let align = doc.alignments.get(index).copied().unwrap_or("Left");
         if align != "Left" {
@@ -770,8 +766,9 @@ fn line_style(
         font_size: (value.half_points != base_value.half_points)
             .then_some(value.half_points as f32 / 2.0),
         bold: (value.bold != base_value.bold).then_some(value.bold),
-        italic: (value.italic != base_value.italic).then_some(value.italic),
-        underline: (value.underline != base_value.underline).then_some(value.underline),
+        // The panel has no italic or underline setting of its own, so these are per-line only.
+        italic: value.italic.then_some(true),
+        underline: value.underline.then_some(true),
         color: (value.color != base_value.color).then(|| color_hex(doc, value.color)),
         label_color: (label.color != base_label.color).then(|| color_hex(doc, label.color)),
         ..LineStyle::default()
@@ -1261,6 +1258,15 @@ User Name:\tab\protect <User Name>\protect0\par
             .map(|l| l.style.as_ref().and_then(|s| s.align.as_deref()))
             .collect();
         assert_eq!(aligns, [Some("Center"), Some("Right"), None]);
+    }
+
+    #[test]
+    fn italic_first_line_stays_italic() {
+        let rtf = r"{\rtf1\i\ul A:\tab one\par\i0\ulnone B:\tab two\par}";
+        let Import { config, .. } = import(&text("RTF", rtf)).unwrap();
+        let first = config.lines[0].style.clone().unwrap();
+        assert_eq!((first.italic, first.underline), (Some(true), Some(true)));
+        assert!(config.lines[1].style.is_none());
     }
 
     #[test]
