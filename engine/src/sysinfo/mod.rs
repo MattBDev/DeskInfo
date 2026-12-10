@@ -92,6 +92,10 @@ pub const CUSTOM: &[(&str, &str)] = &[
         "{script:C:\\path\\script.ps1}",
         "Output of a .ps1, .vbs, .js, .cmd or .bat script (10 s limit)",
     ),
+    (
+        "{picture:logo.png|width=120|transparent}",
+        "A picture (PNG, JPEG, WebP...); width and transparent are optional",
+    ),
 ];
 
 /// Looks up token values for one drawing pass and remembers the answers.

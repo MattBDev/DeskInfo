@@ -76,6 +76,7 @@ Each entry in `lines` has:
 | `{fileversion:C:\path\app.exe}` | File version |
 | `{filetime:C:\path\file}` | File last-modified time |
 | `{script:C:\path\script.ps1}` | Output of a `.ps1`, `.vbs`, `.js`, `.cmd` or `.bat` script (10 s limit) |
+| `{picture:logo.png\|width=120\|transparent}` | A picture: see [Pictures](#pictures) |
 
 `{{` and `}}` give a literal brace. A field DeskInfo doesn't know stays visible as `{Name}`, so
 typos are easy to spot.
@@ -83,13 +84,68 @@ typos are easy to spot.
 Network values are sorted so the adapter with a default gateway comes first. That's the one
 carrying traffic, so on a dock it's usually the dock's Ethernet.
 
+## Pictures
+
+A `{picture:...}` field draws a picture where it is: on a line of its own (a logo above the
+information, say), or inside a label or value, between words. In the settings app, use **Add
+picture** on the Content page, or **Insert picture…** in a line's editor.
+
+```text
+{picture:logo.png}                          the picture at its own size
+{picture:logo.png|width=120}                120 pixels wide at 100 % scaling; the height follows
+{picture:logo.png|width=120|transparent}    and the background colour made see-through
+{picture:%ProgramData%\Corp\logo.png}        environment variables work too
+```
+
+- **Where the file is:** a path without a drive is looked up in the **profile's folder**. Keep
+  a profile and its pictures in one folder and they can be copied to another PC together. The
+  settings app stores a picture from that folder this way.
+- **Formats:** PNG, JPEG, BMP, GIF and TIFF always. WebP and HEIC need Windows' codec for them,
+  which is built into Windows 11; on Windows 10 install "WebP Image Extensions" or "HEIF Image
+  Extensions" from the Microsoft Store.
+- **Transparency:** transparent parts of a PNG, WebP, GIF or TIFF stay transparent. For a logo
+  saved without transparency (on a white background, say), `transparent` makes the colour of its
+  top-left pixel see-through.
+- **Size and sharpness:** `width` is in pixels at 100 % scaling, like every size in DeskInfo, so
+  the picture is the same size on every screen. It's shrunk once, with a high-quality filter, to
+  exactly the pixels drawn, so it stays sharp on 4K and 150 % screens. It's never wider than
+  the panel.
+- **A line with only a picture** starts at the panel's left edge (or its centre or right, with
+  the line's alignment), not in the value column.
+- **Text outputs** (the inventory export, `--info`, `--info-json`) leave pictures out.
+- A picture that can't be read is left out and noted in the log; the rest of the line still
+  shows.
+
+### Compared with BgInfo's pictures
+
+| | BgInfo | DeskInfo |
+|---|---|---|
+| Storage | An uncompressed bitmap written out as text inside the `.bgi` file and the registry. A 831×831 logo takes 4.15 MB, in every profile that uses it | A normal picture file. The same logo imported from BgInfo is a 352 KB PNG, and profiles share it |
+| Size limit | Registry limits; large pictures fail | None |
+| Memory and speed | Reads and decodes all of it on every run, then shrinks it while drawing | Decodes it once per run, keeps only the pixels drawn, and shares it between monitors |
+| Appearance | Scaled by GDI, not aware of display scaling | High-quality scaling to each monitor's DPI |
+| Transparency | None | PNG/WebP/GIF/TIFF transparency, plus `transparent` for other pictures |
+| Formats | Bitmaps | PNG, JPEG, BMP, GIF, TIFF, WebP, HEIC |
+| Pictures inside text | Yes | Yes |
+| Changing a picture | Insert it again in BgInfo's editor | Replace the file, or pick another |
+
+Where DeskInfo is not better:
+
+- It doesn't draw **vector** WMF or EMF drawings (pictures made of shapes rather than pixels).
+  They're legacy formats; SVG is their modern successor. Pictures inserted into BgInfo from image
+  files are pixel pictures, and are converted.
+- A profile with pictures is a **folder** rather than one file. Relative paths keep it together.
+- **`--config file.bgi`** re-reads the whole `.bgi` on every run, as BgInfo does. Open it in the
+  settings app and save it as `.json` instead: that's the recommended way.
+- **Memory between runs:** both programs draw the wallpaper and exit, so there's no difference.
+
 ## Coming from BgInfo
 
 | BgInfo | DeskInfo |
 |---|---|
 | Fields (IP, DNS, disks, OS...) | 37 built-in fields |
 | Custom fields: environment, registry, WMI, file, file version/time, VBScript | `{env:}`, `{reg:}`, `{wmi:}`, `{wmiq:}`, `{file:}`, `{fileversion:}`, `{filetime:}`, `{script:}` |
-| Rich text editor | Per-line `style`, separators and spacers |
+| Rich text editor, Insert Image | Per-line `style`, separators, spacers and [pictures](#pictures) |
 | Position, monitors, text width | 9 positions, all or primary monitor, `maxValues`, `textWidthLimit` |
 | Background: wallpaper, colour, image + fit | `background.mode` with Fill, Fit, Stretch, Center, Tile or Span |
 | Timer | `--watch` (event-driven) plus `refreshMinutes` |
@@ -106,7 +162,9 @@ DeskInfo can read BgInfo's `.bgi` files. It never changes them.
   lists anything to check. **Save** writes the result next to it as a `.json` file with the
   same name.
 - **On the command line:** `DeskInfo.exe --config C:\path\file.bgi` converts it each time it
-  runs. Anything that couldn't be converted is written to the log.
+  runs. Anything that couldn't be converted is written to the log. Opening it in the settings
+  app and saving it as `.json` is the recommended way: the profile then loads faster and can be
+  edited.
 
 What's converted:
 
@@ -123,6 +181,8 @@ What's converted:
 | Empty lines | Spacers |
 | Copy user's wallpaper / image / colour, and every Wallpaper Position ("None" = colour only, center, tile, stretch, fit, fill, span) | `background` |
 | Opaque text box | An opaque panel in the background colour (otherwise no panel) |
+| Inserted pictures, on their own line or inside text | `{picture:...}` fields. The picture is saved as a PNG (JPEG pictures stay JPEG); see [Pictures](#pictures) |
+| Bulleted lines | A "• " in front of the label |
 
 Not converted, with a note telling you what to do instead:
 
@@ -132,6 +192,11 @@ Not converted, with a note telling you what to do instead:
   log. Turn it on on the Behavior page.
 - **VB Script custom fields:** an imported file never runs a script by itself. Rewrite the
   script in PowerShell and add it with `{script:...}`.
+- **Vector pictures** (WMF or EMF drawings made of shapes): legacy formats DeskInfo doesn't
+  draw. Add the picture again from a PNG, JPEG or WebP file.
+
+Imported pictures wait in `%LOCALAPPDATA%\DeskInfo\pictures`. When you save the profile, the
+settings app copies them next to it.
 
 Ignored because DeskInfo doesn't need them: BgInfo's desktop and bitmap settings, and "compensate
 for the taskbar" (DeskInfo always keeps the text clear of the taskbar). Every setting in a

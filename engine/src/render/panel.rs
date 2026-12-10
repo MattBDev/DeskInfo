@@ -85,6 +85,10 @@ struct Piece {
     layout: IDWriteTextLayout,
     width: f32,
     height: f32,
+    baseline: f32,
+    /// How far below its line's top it's drawn: set by [`line_up`] so a label and its value
+    /// share a baseline.
+    dy: f32,
     color: Rgba,
 }
 
@@ -94,8 +98,26 @@ impl Piece {
             layout: text.layout,
             width: text.width,
             height: text.height,
+            baseline: text.baseline,
+            dy: 0.0,
             color,
         }
+    }
+}
+
+/// Moves a label or value down so both sit on the same baseline. They differ when a picture
+/// makes one of them taller. Returns how much taller the pair now is than the value alone.
+fn line_up(label: &mut Option<Piece>, value: &mut Piece) -> f32 {
+    let Some(label) = label else {
+        return 0.0;
+    };
+    let difference = value.baseline - label.baseline;
+    if difference >= 0.0 {
+        label.dy = difference; // the value is taller: the label moves down
+        (label.dy + label.height - value.height).max(0.0)
+    } else {
+        value.dy = -difference; // the label is taller: the value moves down
+        value.dy
     }
 }
 
@@ -255,7 +277,8 @@ impl Gfx {
                         )?;
                         Some(Piece::new(text, style.label_color))
                     };
-                    let mut values = Vec::new();
+                    let mut label = label;
+                    let mut values: Vec<Piece> = Vec::new();
                     let mut height = 0.0;
                     for line in row.value.split('\n') {
                         let text = self.rich_text(
@@ -267,6 +290,13 @@ impl Gfx {
                         )?;
                         height += text.height + spacing.line_gap;
                         values.push(Piece::new(text, style.value_color));
+                    }
+                    // The label sits on the first value line's baseline; the value lines below
+                    // move down with the first one.
+                    if let Some(first) = values.first_mut() {
+                        height += line_up(&mut label, first);
+                        let dy = first.dy;
+                        values.iter_mut().for_each(|v| v.dy = dy);
                     }
                     Block::Columns {
                         label,
@@ -291,6 +321,7 @@ impl Gfx {
                         } else {
                             None
                         };
+                        let mut label = label;
                         let label_width = label_width_with_gap(&label, spacing);
                         let text = self.rich_text(
                             line,
@@ -299,8 +330,9 @@ impl Gfx {
                             style.underline,
                             pictures,
                         )?;
-                        height += text.height + spacing.line_gap;
-                        lines.push((label, Piece::new(text, style.value_color)));
+                        let mut value = Piece::new(text, style.value_color);
+                        height += value.height + spacing.line_gap + line_up(&mut label, &mut value);
+                        lines.push((label, value));
                     }
                     Block::Aligned {
                         lines,
@@ -518,7 +550,10 @@ unsafe fn draw_blocks(
                             pen.draw(label, x, line_y)?;
                         }
                         pen.draw(value, x + label_width, line_y)?;
-                        line_y += value.height + spacing.line_gap;
+                        // A label moved down to meet the value's baseline can make the pair
+                        // taller than the value.
+                        let label_bottom = label.as_ref().map_or(0.0, |l| l.dy + l.height);
+                        line_y += (value.dy + value.height).max(label_bottom) + spacing.line_gap;
                     }
                     y += height;
                 }
@@ -558,6 +593,7 @@ struct TextPen<'a> {
 
 impl TextPen<'_> {
     fn draw(&self, piece: &Piece, x: f32, y: f32) -> Result<()> {
+        let y = y + piece.dy;
         // SAFETY: only used from `draw_blocks`, between BeginDraw and EndDraw.
         unsafe {
             if let Some(shadow) = self.shadow {

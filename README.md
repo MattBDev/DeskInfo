@@ -37,7 +37,8 @@ Windows may warn the first time you run it, because the files aren't code-signed
 ## Using the settings app
 
 - **Content**: the title and the lines. Click **All fields** to see everything you can show, or
-  search for a field while editing a line.
+  search for a field while editing a line. **Add picture** puts a logo in the panel; pictures
+  can also go inside a line of text.
 - **Appearance**, **Layout**, **Background**: fonts, colours, position, and what goes behind
   the text.
 - **Behavior**: start at sign-in, the tray icon, timed refresh, and the inventory export.
@@ -84,7 +85,7 @@ Look in `%LOCALAPPDATA%\DeskInfo\deskinfo.log`. Every redraw and error is logged
 
 **Can I use my BgInfo `.bgi` file?**
 Yes. In the settings app, click **Open…** and choose it. It's converted (your `.bgi` isn't
-changed) and saved as a DeskInfo profile. Details are in
+changed) and saved as a DeskInfo profile, with any pictures it holds saved next to it. Details are in
 [docs/configuration.md](docs/configuration.md#using-your-bginfo-bgi-files).
 
 **Can I deploy one config to many PCs?**
