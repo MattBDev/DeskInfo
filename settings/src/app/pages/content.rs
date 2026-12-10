@@ -17,7 +17,7 @@ impl Settings {
                 let text = match l.kind.to_ascii_lowercase().as_str() {
                     "separator" => "──────── separator ────────".to_string(),
                     "spacer" => "(blank line)".to_string(),
-                    _ => format!("{}    {}", l.label, l.value),
+                    _ => format!("{}    {}", show_pictures(&l.label), show_pictures(&l.value)),
                 };
                 DataItem::new(i.to_string(), text)
             })
@@ -75,6 +75,9 @@ impl Settings {
                     Button::new()
                         .content("Add blank line")
                         .on_click(ctx.message(Msg::AddLine("Spacer"))),
+                    Button::new()
+                        .content("Add picture")
+                        .on_click(ctx.message(Msg::Browse(Pick::Picture(None)))),
                     Button::new()
                         .content("Move up")
                         .is_enabled(has_sel)
@@ -142,4 +145,25 @@ impl Settings {
 
         StackPanel::new().spacing(12.0).children(children).into()
     }
+}
+
+/// For the list of lines: each `{picture:...}` shown as "[picture: file name]".
+fn show_pictures(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{picture:") {
+        let Some(end) = rest[start..].find('}') else {
+            break;
+        };
+        out.push_str(&rest[..start]);
+        let picture = crate::template::PictureRef::parse(&rest[start + 9..start + end]);
+        let name = std::path::Path::new(&picture.path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or(picture.path);
+        out.push_str(&format!("[picture: {name}]"));
+        rest = &rest[start + end + 1..];
+    }
+    out.push_str(rest);
+    out
 }

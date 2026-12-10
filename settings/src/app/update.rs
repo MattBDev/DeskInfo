@@ -27,17 +27,27 @@ impl Settings {
     /// Writes the config to `path`. Returns false (and shows the error) if that failed.
     pub(super) fn save_to(&mut self, path: PathBuf) -> bool {
         let path = profile_path(&path); // never write JSON over a BgInfo file
+        let mut problems = Vec::new();
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
+            // Pictures go next to the profile, so the folder can be copied as a whole.
+            problems = pictures::keep_with_profile(&mut self.cfg, dir);
         }
         match std::fs::write(&path, self.cfg.to_json()) {
             Ok(()) => {
                 self.path = path;
                 self.saved = self.cfg.clone();
-                self.set_status(
-                    format!("Saved {}", self.path.display()),
-                    InfoBarSeverity::Success,
-                );
+                if problems.is_empty() {
+                    self.set_status(
+                        format!("Saved {}", self.path.display()),
+                        InfoBarSeverity::Success,
+                    );
+                } else {
+                    self.set_status(
+                        format!("Saved {}, but: {}", self.path.display(), problems.join(" ")),
+                        InfoBarSeverity::Warning,
+                    );
+                }
                 true
             }
             Err(e) => {
@@ -55,6 +65,11 @@ impl Settings {
         let initial = match kind {
             Pick::Open | Pick::SaveAs => self.path.to_string_lossy().to_string(),
             Pick::Image => self.cfg.background.image.clone(),
+            Pick::Picture(_) => self
+                .path
+                .parent()
+                .map(|d| d.to_string_lossy().to_string())
+                .unwrap_or_default(),
             Pick::Export => self.cfg.export.path.clone(),
         };
         context.spawn_background(move |_| {
@@ -80,6 +95,9 @@ impl Settings {
                     "",
                     &initial,
                 ),
+                Pick::Picture(_) => {
+                    native::pick_file(false, "Choose a picture", IMAGE_FILTER, "", &initial)
+                }
                 Pick::Export => native::pick_file(
                     true,
                     "Export inventory to",
@@ -178,7 +196,8 @@ impl Settings {
             }
             Msg::RenderPreview(g) => {
                 if g == self.generation {
-                    let json = self.cfg.to_json();
+                    // The preview runs on a copy in a temporary folder: give it full paths.
+                    let json = pictures::for_preview(&self.cfg, self.path.parent()).to_json();
                     context.spawn_background(move |_| Msg::PreviewReady(g, cli::preview(&json)));
                 }
             }
@@ -228,6 +247,51 @@ impl Settings {
                     self.update(edit(move |c| c.background.image = path.clone()), context)
                 }
                 Pick::Export => self.update(edit(move |c| c.export.path = path.clone()), context),
+                Pick::Picture(line) => {
+                    let stored = pictures::stored_path(Path::new(&path), self.path.parent());
+                    let token = format!("{{picture:{stored}}}");
+                    match line {
+                        Some(i) => self.update(
+                            edit_line(i, move |l| {
+                                if !l.value.is_empty() && !l.value.ends_with(' ') {
+                                    l.value.push(' ');
+                                }
+                                l.value.push_str(&token);
+                            }),
+                            context,
+                        ),
+                        None => {
+                            let at = self
+                                .selected
+                                .map(|i| i + 1)
+                                .unwrap_or(self.cfg.lines.len())
+                                .min(self.cfg.lines.len());
+                            let line = Line {
+                                value: token,
+                                ..Default::default()
+                            };
+                            self.cfg.lines.insert(at, line);
+                            self.selected = Some(at);
+                            self.queue_preview(context);
+                        }
+                    }
+                    let lower = path.to_ascii_lowercase();
+                    if lower.ends_with(".webp") || lower.ends_with(".heic") {
+                        self.set_status(
+                            "WebP and HEIC pictures need Windows' codec for them. It's built into \
+                             Windows 11; on Windows 10 install \"WebP Image Extensions\" or \
+                             \"HEIF Image Extensions\" from the Microsoft Store. If the preview \
+                             doesn't show the picture, that's why.",
+                            InfoBarSeverity::Informational,
+                        );
+                    } else if !Path::new(&stored).is_relative() {
+                        self.set_status(
+                            "Tip: keep pictures in the same folder as the profile, so the two can \
+                             be copied to another PC together.",
+                            InfoBarSeverity::Informational,
+                        );
+                    }
+                }
             },
             Msg::Apply => {
                 let p = self.path.clone();

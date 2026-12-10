@@ -57,9 +57,7 @@ impl PictureRef {
         picture
     }
 
-    /// Writes it back as a token's argument (the part after `picture:`). The settings app
-    /// uses this; the engine only reads pictures.
-    #[allow(dead_code)]
+    /// Writes it back as a token's argument (the part after `picture:`).
     pub fn to_arg(&self) -> String {
         let mut arg = self.path.clone();
         if self.width > 0.0 {
@@ -70,6 +68,40 @@ impl PictureRef {
         }
         arg
     }
+}
+
+/// Changes the `{picture:...}` tokens in a template (not yet expanded) with `change`, which
+/// gets each picture's number (0, 1, ...) and the picture. The rest of the text is untouched.
+/// The settings app uses this to edit a picture's width or path.
+#[allow(dead_code)]
+pub fn map_pictures(template: &str, mut change: impl FnMut(usize, &mut PictureRef)) -> String {
+    let mut out = String::new();
+    let mut index = 0;
+    for piece in parse(template) {
+        match piece {
+            Piece::Token(t) if t.starts_with("picture:") => {
+                let mut picture = PictureRef::parse(&t["picture:".len()..]);
+                change(index, &mut picture);
+                index += 1;
+                out.push_str(&format!("{{picture:{}}}", picture.to_arg()));
+            }
+            Piece::Token(t) => out.push_str(&format!("{{{t}}}")),
+            Piece::Text(t) => out.push_str(t),
+            Piece::Literal(c) => {
+                out.push(c);
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// The pictures in a template (not yet expanded), in order.
+#[allow(dead_code)]
+pub fn pictures_in(template: &str) -> Vec<PictureRef> {
+    let mut found = Vec::new();
+    map_pictures(template, |_, p| found.push(p.clone()));
+    found
 }
 
 /// A piece of expanded text: plain text, or a picture.
@@ -352,6 +384,25 @@ mod tests {
             PictureRef::parse("a.png| WIDTH = 50 ").to_arg(),
             "a.png|width=50"
         );
+    }
+
+    #[test]
+    fn changing_pictures() {
+        let template = "{{x}} {picture:a.png} {OS} {picture:C:\\b.png|width=10}";
+        let changed = map_pictures(template, |i, p| {
+            if i == 1 {
+                p.width = 20.0;
+                p.transparent = true;
+            }
+        });
+        assert_eq!(
+            changed,
+            "{{x}} {picture:a.png} {OS} {picture:C:\\b.png|width=20|transparent}"
+        );
+        let paths: Vec<String> = pictures_in(template).into_iter().map(|p| p.path).collect();
+        assert_eq!(paths, ["a.png", "C:\\b.png"]);
+        // Text with no pictures comes back the same.
+        assert_eq!(map_pictures("{{a}} {b:c} d", |_, _| {}), "{{a}} {b:c} d");
     }
 
     #[test]
