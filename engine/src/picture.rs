@@ -194,9 +194,10 @@ pub fn dib_to_png(dib: &[u8]) -> Result<Vec<u8>, String> {
 
     // A 32-bit DIB's fourth byte is usually unused and 0. Only when some pixel has a non-zero
     // value is it really transparency.
-    let has_alpha = bits == 32 && rgba.chunks_exact(4).any(|p| p[3] != 0);
+    // Every fourth byte, starting at index 3, is an alpha byte.
+    let has_alpha = bits == 32 && rgba.iter().skip(3).step_by(4).any(|&a| a != 0);
     if bits == 32 && !has_alpha {
-        rgba.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+        rgba.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
     }
     Ok(encode_png(width as u32, height as u32, &rgba, has_alpha))
 }
@@ -215,8 +216,11 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8], alpha: bool) -> Vec<u8> 
             if alpha {
                 row.to_vec()
             } else {
-                row.chunks_exact(4)
-                    .flat_map(|p| [p[0], p[1], p[2]])
+                // Keep red, green and blue; drop every fourth byte (alpha).
+                row.iter()
+                    .enumerate()
+                    .filter(|(i, _)| i % 4 != 3)
+                    .map(|(_, &b)| b)
                     .collect()
             }
         })

@@ -1,10 +1,11 @@
 //! # Editing one line
 //!
-//! Type, label, value, a searchable list of fields to insert, and, in an
+//! Type, label, value, a searchable list of fields to insert, pictures, and, in an
 //! expander, this line's own style (font, size, bold, colours...).
 
 use crate::app::widgets::*;
 use crate::app::*;
+use crate::template::{PictureRef, map_pictures, pictures_in};
 
 impl Settings {
     /// The editor card for line `i`: type, label, value, field search, value limit, and style.
@@ -90,6 +91,15 @@ impl Settings {
                 .into(),
         ]);
 
+        items.push(
+            Button::new()
+                .content("Insert picture…")
+                .on_click(ctx.message(Msg::Browse(Pick::Picture(Some(i)))))
+                .into(),
+        );
+        if let Some(picture) = pictures_in(&l.value).into_iter().next() {
+            items.extend(picture_options(i, &picture, ctx));
+        }
         items.push(self.line_style_editor(i, ctx));
         card(items)
     }
@@ -198,4 +208,40 @@ impl Settings {
             .content(StackPanel::new().spacing(12.0).children(style_children))
             .into()
     }
+}
+
+/// Width and see-through settings for the first picture in line `i`'s value. (A line with more
+/// than one picture can have each one's options typed into its `{picture:...}` field.)
+fn picture_options(i: usize, picture: &PictureRef, ctx: &mut ViewContext<Settings>) -> Vec<View> {
+    // Changes the first picture in the value.
+    fn edit_first(i: usize, change: impl Fn(&mut PictureRef) + Send + Sync + 'static) -> Msg {
+        edit_line(i, move |l| {
+            l.value = map_pictures(&l.value, |n, p| {
+                if n == 0 {
+                    change(p)
+                }
+            })
+        })
+    }
+    vec![
+        hint("Picture: its size is in pixels at 100 % scaling; it's sharp at every scaling."),
+        NumberBox::new()
+            .header("Picture width (0 = its own size)")
+            .minimum(0.0)
+            .maximum(4000.0)
+            .value(picture.width as f64)
+            .spin_button_placement_mode(NumberBoxSpinButtonPlacementMode::Inline)
+            .width(220.0)
+            .horizontal_alignment(HorizontalAlignment::Left)
+            .on_value_changed(ctx.callback(move |v: Option<f64>| {
+                let width = v.unwrap_or(0.0).max(0.0) as f32;
+                edit_first(i, move |p| p.width = width)
+            }))
+            .into(),
+        ToggleSwitch::new()
+            .header("See-through background (for logos saved without transparency)")
+            .is_on(picture.transparent)
+            .on_toggled(ctx.callback(move |on: bool| edit_first(i, move |p| p.transparent = on)))
+            .into(),
+    ]
 }

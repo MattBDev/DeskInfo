@@ -27,6 +27,7 @@
 //! folder (they're "child" modules), but by nothing outside it.
 
 mod pages;
+mod pictures;
 mod update;
 mod widgets;
 
@@ -168,6 +169,8 @@ pub enum Pick {
     Open,
     SaveAs,
     Image,
+    /// A picture for line `Some(i)`, or for a new picture line (`None`).
+    Picture(Option<usize>),
     Export,
 }
 
@@ -279,7 +282,9 @@ fn import_bgi(path: &PathBuf) -> (Config, Option<String>) {
         .map_err(|e| e.to_string())
         .and_then(|bytes| crate::bgi::import(&bytes));
     match result {
-        Ok(import) => {
+        Ok(mut import) => {
+            // Until the profile is saved, its pictures wait in DeskInfo's pictures folder.
+            crate::bgi::save_pictures(&mut import, &pictures::import_dir());
             let mut message = format!(
                 "Imported {} from BgInfo. Check it, then save: it's saved as {}, and the .bgi file \
                  isn't changed.",
