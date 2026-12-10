@@ -33,9 +33,11 @@ flowchart LR
 
 | Folder | What's in it |
 |---|---|
-| `engine/` | `DeskInfo.exe`: collects the information, draws the images, sets the wallpaper, and watches for changes. About 4,000 lines of Rust. |
-| `settings/` | `DeskInfoSettings.exe`: the settings window with a live preview. About 1,800 lines of Rust. |
+| `engine/` | `DeskInfo.exe`: collects the information, draws the images, sets the wallpaper, and watches for changes. About 9,300 lines of Rust, counting comments and tests. |
+| `settings/` | `DeskInfoSettings.exe`: the settings window with a live preview. About 2,400 lines of Rust. |
 | `ci/` | Test scripts that GitHub runs on a real Windows machine after every change. |
+| `samples/` | BgInfo `.bgi` files, each changing one setting, used to work out the format. |
+| `tools/` | Python scripts that read, compare and write `.bgi` files, with their tests. |
 | `.github/workflows/` | The instructions for those automatic builds and tests. |
 | `docs/` | This guide, plus reference pages and design notes. |
 
@@ -53,6 +55,10 @@ flowchart LR
 Side trip: never really understood Unicode, UTF-8 or UTF-16? Read
 [Text in computers, from zero](text-encoding.md) before chapter 3. It assumes you know nothing
 about text encoding and includes the history of how we ended up with two encodings.
+
+Side trip after chapter 3: [Reading a file format nobody documented](bgi-import.md) follows a
+BgInfo `.bgi` file from raw bytes to a DeskInfo profile: records, RTF, a bitmap stored as a
+struct, bits and shifts, writing a PNG, and hashing.
 
 Look up unfamiliar words in the [glossary](glossary.md).
 

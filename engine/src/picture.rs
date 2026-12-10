@@ -13,7 +13,9 @@
 //! Metafiles made of real drawing commands (lines, shapes) and their successor EMF are legacy
 //! vector formats (SVG replaced them), and DeskInfo doesn't draw them.
 //!
-//! Everything here is plain byte handling, so it runs (and is tested) on any platform.
+//! Everything here is plain byte handling, so it runs (and is tested) on any platform. Bits and
+//! shifts, the bitmap header and the PNG format are explained in the guide's side trip
+//! [Reading a file format nobody documented](../../docs/guide/bgi-import.md).
 
 /// A picture ready to be saved as a file.
 #[derive(Debug, Clone, PartialEq)]

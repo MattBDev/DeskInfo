@@ -9,7 +9,9 @@
 //!
 //! The object is a COM object we write ourselves. In Java terms, `IDWriteInlineObject` is an
 //! interface Windows defines, and `#[implement(...)]` lets a Rust struct implement it so
-//! DirectWrite can call our `GetMetrics` and `Draw` methods.
+//! DirectWrite can call our `GetMetrics` and `Draw` methods. Chapter 4 of the guide explains
+//! this ("The other direction: Windows calling our object"); chapter 5 shows where it fits in
+//! a redraw.
 
 use super::{Gfx, Image};
 use crate::template::{PictureRef, Segment, segments};

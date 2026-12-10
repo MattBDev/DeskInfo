@@ -31,7 +31,9 @@
 //!
 //! New ideas here: reading binary data with a cursor ([`Reader`]), code pages (see
 //! [the text-encoding guide](../../docs/guide/text-encoding.md)), and a small hand-written parser
-//! that walks through text one character at a time.
+//! that walks through text one character at a time. The guide's side trip
+//! [Reading a file format nobody documented](../../docs/guide/bgi-import.md) walks through
+//! this file step by step.
 
 use crate::config::{Config, Line, LineStyle};
 use crate::picture;

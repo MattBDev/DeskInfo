@@ -65,6 +65,33 @@ DeskInfo uses COM for: the wallpaper (`IDesktopWallpaper`, in `engine.rs`), imag
 `render/images.rs`), and WMI (in `sysinfo/wmi.rs`). A thread must call `CoInitializeEx` before using
 COM; `main.rs` does that for every command except the watcher.
 
+### The other direction: Windows calling our object
+
+Usually we call Windows' objects. Sometimes Windows wants to call **ours**, like handing a Swing
+button an `ActionListener`: you write a class that implements Java's interface, and Swing calls
+your method when something happens.
+
+DirectWrite does this for pictures inside text. It defines an interface,
+`IDWriteInlineObject`, with methods like `GetMetrics` ("how big are you?") and `Draw` ("draw
+yourself here"). [`render/pictures.rs`](../../engine/src/render/pictures.rs) implements it:
+
+```rust
+#[implement(IDWriteInlineObject)]     // "this struct is a COM object with that interface"
+struct PictureObject { canvas: ID2D1RenderTarget, bitmap: ID2D1Bitmap, width: f32, height: f32, ... }
+
+impl IDWriteInlineObject_Impl for PictureObject_Impl {
+    fn GetMetrics(&self) -> Result<DWRITE_INLINE_OBJECT_METRICS> { /* our width and height */ }
+    fn Draw(&self, ..., x: f32, y: f32, ...) -> Result<()> { /* draw the bitmap at (x, y) */ }
+    ...
+}
+```
+
+`#[implement(...)]` is a macro from the `windows` crate: it writes the COM bookkeeping
+(reference counting, the table of method pointers Windows calls through) and wraps our struct
+in a generated type, `PictureObject_Impl`. That's why the methods are implemented on
+`PictureObject_Impl`, not on `PictureObject`. `PictureObject { ... }.into()` then gives an
+`IDWriteInlineObject` we can hand to DirectWrite.
+
 ## The graphics libraries
 
 | Library | Job | Where |
@@ -72,6 +99,11 @@ COM; `main.rs` does that for every command except the watcher.
 | **WIC** (Windows Imaging Component) | read and write JPEG, PNG, HEIC... | `render/images.rs` |
 | **Direct2D** | draw rectangles, lines and pictures | `render/mod.rs`, `render/panel.rs` |
 | **DirectWrite** | lay out and draw text | `render/text.rs` |
+| DirectWrite + Direct2D | pictures inside a line of text | `render/pictures.rs` |
+
+WIC can also **scale** a picture (a "bitmap scaler" with a high-quality filter). DeskInfo shrinks
+a logo once, to exactly the pixels it will draw, instead of keeping the big original in memory
+(`render/images.rs` `load_picture`).
 
 ## DPI and the work area
 
@@ -81,6 +113,20 @@ panel is the same physical size on every monitor (`render/panel.rs` `Spacing`).
 
 The **work area** is the screen minus the taskbar. The panel is placed inside it so the taskbar
 never covers it (`layout.rs` `place_panel`).
+
+## Pictures and transparency
+
+A pixel in memory is usually 4 bytes: blue, green, red and **alpha**. Alpha is how solid the
+pixel is: 255 is solid, 0 is invisible, 128 half see-through. PNG, WebP, GIF and TIFF files can
+store alpha; JPEG and BMP can't.
+
+Direct2D wants **premultiplied** alpha: each colour is already multiplied by the alpha. A
+half-transparent white pixel is stored as (128, 128, 128, 128), not (255, 255, 255, 128). It
+makes blending faster, and it means a fully see-through pixel is simply all zeros. That's why
+`clear_background` in `render/images.rs` makes a pixel see-through with `pixel.fill(0)`.
+
+Pictures are sized like everything else: a `width` in `{picture:...}` is in pixels at 100 %
+scaling, multiplied by `dpi / 96` for each monitor.
 
 ## Monitor coordinates
 
