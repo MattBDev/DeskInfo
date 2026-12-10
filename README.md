@@ -102,6 +102,39 @@ cd ..\settings
 cargo build --release
 ```
 
+### Running it from source
+
+DeskInfo is two programs. Build both once (above), then:
+
+| Program | What it is | Run it from the repo root |
+|---|---|---|
+| **DeskInfo** (the normal app) | Draws the info on your wallpaper | `engine\target\release\DeskInfo.exe` |
+| **DeskInfo Settings** | The window where you choose what to show | `settings\target\release\DeskInfoSettings.exe` |
+
+Or without building a release first:
+
+```bat
+:: the normal app: draw once and exit (add --watch to stay running and redraw on dock/undock)
+cd engine
+cargo run -- --watch
+
+:: the settings app
+cd settings
+cargo run
+```
+
+`cargo run -- <flags>` passes the flags to DeskInfo; the full list is in
+[docs/commands.md](docs/commands.md). Use `--preview --out test.png` to draw to a file without
+touching your real wallpaper.
+
+The settings app runs `DeskInfo.exe` for the preview and for **Save and apply**. It looks in its
+own folder, then the one above it (the zip layout). In a source checkout the two exes are in
+different `target` folders, so copy `engine\target\release\DeskInfo.exe` into
+`settings\target\release\` before using those. Likewise `DeskInfo.exe --settings` only works from the
+zip layout, where `Settings\DeskInfoSettings.exe` sits next to `DeskInfo.exe`.
+
+Don't use `winapp run` for the settings app; see [docs/NOTES.md](docs/NOTES.md) for why.
+
 The settings build downloads the Windows App Runtime from NuGet and puts it next to
 `DeskInfoSettings.exe`. To package it, copy the exe and those runtime files from
 `settings\target\release` into a `Settings` folder next to `DeskInfo.exe`. CI does this in
