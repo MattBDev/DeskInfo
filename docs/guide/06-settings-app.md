@@ -79,6 +79,26 @@ sequenceDiagram
 - If an older preview arrives after a newer one was requested, its generation number doesn't
   match and it's thrown away.
 
+## One message round trip: inserting a picture
+
+Clicking **Insert picture…** in a line's editor shows the whole pattern, including slow work in
+the background:
+
+1. The button sends `Msg::Browse(Pick::Picture(Some(i)))`: "show a file dialog for a picture
+   in line `i`" ([`app/pages/line_editor.rs`](../../settings/src/app/pages/line_editor.rs)).
+2. `update` calls `pick`, which shows the dialog with `spawn_background`, so the window keeps
+   redrawing while it's open ([`app/update.rs`](../../settings/src/app/update.rs)).
+3. When you choose a file, the background thread returns
+   `Msg::Chosen(Pick::Picture(Some(i)), Some(path))`.
+4. `update` turns the path into `{picture:...}` and adds it to line `i` with `edit_line`. A
+   picture in the profile's own folder is stored as a **relative** path
+   (`pictures::stored_path`), so the profile and its pictures can be copied together.
+5. The edit queues a preview, as every edit does. The preview runs on a copy of the profile in
+   a temporary folder, so `pictures::for_preview` gives it full paths first.
+
+When a profile imported from BgInfo is saved, `pictures::keep_with_profile` copies its pictures
+from DeskInfo's waiting folder to the profile's folder, and makes their paths relative.
+
 ## Where things are
 
 | File | What |
@@ -86,12 +106,17 @@ sequenceDiagram
 | [`app/mod.rs`](../../settings/src/app/mod.rs) | `Settings` (the state), `Msg`, helpers, and the window frame (`view`) |
 | [`app/update.rs`](../../settings/src/app/update.rs) | what each message does; saving, file dialogs, running DeskInfo.exe |
 | [`app/widgets.rs`](../../settings/src/app/widgets.rs) | `number`, `toggle`, `text_box`, `combo`, `color_field`, `font_box` |
+| [`app/pictures.rs`](../../settings/src/app/pictures.rs) | where picture files live: relative paths, the preview's full paths, copying on save |
 | [`app/pages/`](../../settings/src/app/pages/) | one file per page; `line_editor.rs` edits one line |
 | [`cli.rs`](../../settings/src/cli.rs) | runs DeskInfo.exe and reads its output |
 | [`native.rs`](../../settings/src/native.rs) | file dialogs, clipboard, reading the Run key |
 | [`info.rs`](../../settings/src/info.rs) | the small `--info` window: the same pattern in 160 lines, a good first read |
 
-The settings app includes the engine's [`config.rs`](../../engine/src/config.rs) directly (with
-`#[path = ...]` in `main.rs`), so both programs always agree on the format of `config.json`.
+The settings app includes some of the engine's files directly (with `#[path = ...]` in
+`main.rs`), so both programs always agree:
+[`config.rs`](../../engine/src/config.rs) (the format of `config.json`),
+[`template.rs`](../../engine/src/template.rs) (`{picture:...}` fields),
+[`bgi.rs`](../../engine/src/bgi.rs) and [`picture.rs`](../../engine/src/picture.rs) (reading
+BgInfo files). They have no Windows calls, which is what makes sharing them easy.
 
 Next: [Tests and CI](07-tests-and-ci.md).

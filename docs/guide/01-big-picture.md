@@ -53,6 +53,7 @@ the watcher stays around 1.5 MB. [`docs/NOTES.md`](../NOTES.md) has the measurem
 | `state.json` | `%LOCALAPPDATA%\DeskInfo\` | Your original wallpaper on each monitor, so DeskInfo can draw on top of it and put it back. Defined in [`engine.rs`](../../engine/src/engine.rs) (`State`). |
 | `rendered\*.png` | `%LOCALAPPDATA%\DeskInfo\` | The finished images, one per monitor. Old ones are deleted. |
 | `originals\*` | `%LOCALAPPDATA%\DeskInfo\` | Private copies of your own wallpapers, in case the originals move. |
+| `pictures\*` | `%LOCALAPPDATA%\DeskInfo\` | Pictures taken out of BgInfo files, waiting until their profile is saved (then they're copied next to it). |
 | `deskinfo.log` | `%LOCALAPPDATA%\DeskInfo\` | What happened and when. The first place to look when something's wrong. |
 
 `%APPDATA%` and `%LOCALAPPDATA%` are environment variables; [`win.rs`](../../engine/src/win.rs)
@@ -67,19 +68,26 @@ engine/src/
 ├── commands.rs    Command → action (one match arm each)
 ├── engine.rs      the redraw: monitors, originals, draw, set wallpaper
 ├── config.rs      config.json format (shared with the settings app)
-├── template.rs    "{OS} {OSVersion}" → "Windows 11 Pro 24H2"
+├── template.rs    "{OS} {OSVersion}" → "Windows 11 Pro 24H2", and {picture:...} fields
+├── bgi.rs         BgInfo's .bgi files → a DeskInfo config
+├── picture.rs     pictures inside .bgi files → PNG files
 ├── layout.rs      rectangle maths: where the panel and picture go
 ├── export.rs      the CSV/JSON inventory file
 ├── install.rs     start at logon (registry Run key)
 ├── launch.rs      open the settings app, Notepad, or the info window
 ├── win.rs         string conversion, registry, time, folders, log
 ├── sysinfo/       where every {Token}'s value comes from
-├── render/        drawing an image: pictures, text, the panel
+├── render/        drawing an image:
+│   ├── mod.rs         the steps of one image, and the rows of text
+│   ├── images.rs      reading pictures, fitting the wallpaper, saving PNGs
+│   ├── text.rs        fonts and lines of text
+│   ├── pictures.rs    pictures inside lines of text
+│   └── panel.rs       arranging the rows into the panel
 └── watch/         the watcher: event loop, hidden window, tray icon
 ```
 
-Files without Windows calls (`cli`, `config`, `template`, `layout`, `export`) have unit tests
-that run on any computer with `cargo test`. That's a deliberate design choice: keep the logic
+Files without Windows calls (`cli`, `config`, `template`, `layout`, `export`, `bgi`,
+`picture`) have unit tests that run on any computer with `cargo test`. That's a deliberate design choice: keep the logic
 that's easy to get wrong separate from the code that talks to Windows.
 
 Next: [Rust for Java and Python programmers](02-rust-for-java-and-python.md).

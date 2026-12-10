@@ -29,6 +29,25 @@ cargo test
 | [`template.rs`](../../engine/src/template.rs) | tokens, `{{` escapes, empty-token tidying, value limits |
 | [`layout.rs`](../../engine/src/layout.rs) | panel placement, Fill/Fit/Center/Stretch/Tile/Span maths |
 | [`export.rs`](../../engine/src/export.rs) | CSV escaping, appending and overwriting files |
+| [`bgi.rs`](../../engine/src/bgi.rs) | BgInfo records, RTF styles and alignment, all positions, custom fields, pictures, bullets |
+| [`picture.rs`](../../engine/src/picture.rs) | bitmaps → PNG and back, CRC against the standard's values, palettes and transparency |
+
+The `bgi.rs` and `picture.rs` tests build their test files in code, byte by byte, rather than
+reading real `.bgi` files: each fixture tests one thing and contains nothing private. Real files
+are checked by tests marked `#[ignore]`, which only run when asked:
+
+```bash
+BGI_FILE=../samples/14-custom-fields.bgi cargo test real_file -- --ignored --nocapture
+```
+
+The sample `.bgi` files in [`samples/`](../../samples/README.md) are also read and written back
+byte for byte by the Python tests in [`tools/`](../../tools/):
+
+```bash
+python -I -m unittest discover -s tools -v
+```
+
+The [`.bgi` side trip](bgi-import.md#9-testing-without-the-real-files) explains these tests.
 
 ## Smoke tests
 
@@ -43,6 +62,9 @@ check every detail, but it runs the real program end to end.
   token stays visible;
 - previews render for each sample config in [`ci/previews/`](../../ci/previews/), at 1080p/96 DPI
   and 4K/144 DPI;
+- pictures are drawn: a logo on its own line and a picture inside a line of text, rendered
+  with and without the pictures and the two images compared. Only the deliberately missing
+  picture may be reported in the log, and the text outputs must leave pictures out;
 - the CSV inventory export appends rows;
 - applying the wallpaper to the desktop and restoring it both work;
 - the watcher starts, does its first redraw in a child process, uses almost no CPU when idle,

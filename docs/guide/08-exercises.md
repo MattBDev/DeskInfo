@@ -91,7 +91,43 @@ Add a "Bottom, full width" position where the panel stretches across the bottom 
 
 </details>
 
-## 7. Think about it
+## 7. Let `transparent` take a colour
+
+Today `{picture:logo.png|transparent}` makes the colour of the top-left pixel see-through. Let
+people name the colour instead: `{picture:logo.png|transparent=#FFFFFF}`.
+
+<details><summary>Hints</summary>
+
+- The options are read in [`template.rs`](../../engine/src/template.rs) `PictureRef::parse` and
+  written back by `to_arg`. `transparent` is a `bool` now; an `Option<...>` or a small enum
+  ("off", "top-left pixel", "this colour") can hold the new choice. Update the `pictures` and
+  `changing_pictures` tests first, and let them fail.
+- `config.rs` `parse_color` already reads `#RRGGBB`.
+- The pixels are changed in [`render/images.rs`](../../engine/src/render/images.rs)
+  `clear_background`. Pixels there are blue, green, red, alpha, and **premultiplied** (see
+  [chapter 4](04-windows-concepts.md#pictures-and-transparency)). For a solid colour that makes
+  no difference.
+- The settings app's switch is in `picture_options` in
+  [`line_editor.rs`](../../settings/src/app/pages/line_editor.rs).
+
+</details>
+
+## 8. Add `height=` to `{picture:...}`
+
+Let a picture be sized by its height: `{picture:logo.png|height=48}`.
+
+<details><summary>Hints</summary>
+
+- Start in `PictureRef` ([`template.rs`](../../engine/src/template.rs)), as in exercise 7.
+- The drawn size is worked out in [`render/pictures.rs`](../../engine/src/render/pictures.rs)
+  `Gfx::picture`, which gives `load_picture` a width. Given a height, the width is
+  `height × own width ÷ own height`.
+- What should happen if someone gives both `width` and `height`? Decide, then write a test
+  that says so.
+
+</details>
+
+## 9. Think about it
 
 - Why does `State::save` write to a temporary file and rename it, instead of writing
   `state.json` directly?

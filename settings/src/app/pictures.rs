@@ -9,6 +9,8 @@
 //!   (the profile isn't saved yet, so it has no folder). When the profile is saved, they're
 //!   copied next to it and their paths become relative.
 //! - The preview runs on a copy of the profile in a temporary folder, so it gets full paths.
+//!
+//! Chapter 6 of the guide follows one "Insert picture…" click through these functions.
 
 use crate::config::Config;
 use crate::template::map_pictures;

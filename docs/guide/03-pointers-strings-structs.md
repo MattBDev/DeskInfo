@@ -282,6 +282,47 @@ Sometimes a struct has a fixed-size array for text, like the tray tooltip:
 `szTip: [u16; 128]`. We copy at most 127 characters in, and the struct's existing zeros mark
 the end (see `watch/tray.rs` `icon_data`).
 
+### A struct saved in a file
+
+Because a struct's layout is fixed, a program can write one to a file byte for byte, and
+another can read it back by offset. Many old file formats are exactly that. A `.bmp` picture
+starts with Windows' `BITMAPINFOHEADER`:
+
+```c
+struct BITMAPINFOHEADER {      // offset
+    uint32_t biSize;           //  0  its own size (40): the cbSize pattern again
+    int32_t  biWidth;          //  4
+    int32_t  biHeight;         //  8  positive means the rows are stored bottom-up
+    uint16_t biPlanes;         // 12
+    uint16_t biBitCount;       // 14  bits per pixel: 1, 4, 8, 24 or 32
+    uint32_t biCompression;    // 16
+    ...
+};
+```
+
+When DeskInfo imports a picture from a BgInfo file, [`picture.rs`](../../engine/src/picture.rs)
+`dib_to_png` reads these fields with small helpers like `u32_at(bytes, 4)`: "the 4 bytes at
+offset 4, as a little-endian number". Each helper returns `None` if the file is too short, so
+a damaged file gives an error instead of reading past the end. The
+[`.bgi` side trip](bgi-import.md#6-a-bitmap-a-struct-saved-in-a-file) follows the whole thing.
+
+### A pointer and a length become a slice
+
+To make a logo's background see-through, DeskInfo changes its pixels directly. WIC lends us
+the pixel memory: `GetDataPointer` gives a pointer and a size, the two-step pattern again. In
+[`render/images.rs`](../../engine/src/render/images.rs) `load_picture`:
+
+```rust
+let (mut size, mut data) = (0u32, std::ptr::null_mut::<u8>());
+lock.GetDataPointer(&mut size, &mut data)?;                       // "where, and how much?"
+let pixels = std::slice::from_raw_parts_mut(data, size as usize); // a normal &mut [u8]
+```
+
+`from_raw_parts_mut` turns "pointer + length" into an ordinary Rust slice, after which the code
+is safe Rust with bounds checks. It's `unsafe` because Rust has to trust that the pointer and
+size are right, and the `SAFETY:` comment says why they are: WIC reported them, and the slice is
+only used while the lock is held.
+
 ### Unions: one space, several meanings
 
 A few Windows structs (`VARIANT`, `PROPVARIANT`) are **unions**: several fields sharing the same
@@ -294,7 +335,7 @@ are `unsafe`. See `sysinfo/wmi.rs` `push_variant`.
 - A **pointer** is an address. **Dereferencing** follows it. Java does both silently.
 - A **C string** ends with a 0; Windows' strings are **UTF-16**. Convert at the border.
 - A **struct** is a block of fields. Windows **fills in** structs you pass by address, often
-  after you set their **size** field.
+  after you set their **size** field. Old file formats are often structs **saved to disk**.
 - When Windows allocates memory for you, **you** give it back.
 
 Next: [Windows concepts](04-windows-concepts.md).

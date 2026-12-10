@@ -117,6 +117,30 @@ while someone else is reading it. That rules out whole classes of bugs that C an
 A **lifetime** like `'a` in `struct Options<'a> { preview_dir: Option<&'a Path> }` just says
 "this struct holds a borrowed reference and can't outlive the thing it borrowed".
 
+## Changing things behind `&self`: `Cell` and `RefCell`
+
+The borrow rules above say: through a read-only `&` you can't change anything. Usually that's
+what you want. But sometimes an object that everyone shares read-only needs a small private
+scratchpad, like a cache. In Java you'd just change a field; Rust needs you to say so:
+
+| Type | What it holds | Java comparison |
+|---|---|---|
+| `Cell<T>` | A small value you replace whole: `flag.set(true)`, `flag.get()` | a plain field you overwrite |
+| `RefCell<T>` | Anything; `borrow()` to read, `borrow_mut()` to change | a field you lock while you use it |
+| `Rc<T>` | One value with several owners; freed when the last one goes | an ordinary Java reference |
+
+`RefCell` still enforces "one writer or many readers", but **while the program runs** instead of
+at compile time: two `borrow_mut()` at once stop the program with an error.
+
+Two examples, both in drawing pictures:
+
+- `Gfx` (in [`render/mod.rs`](../../engine/src/render/mod.rs)) is shared read-only by all the
+  drawing code, but keeps a `RefCell<HashMap<...>>` of pictures it has already loaded, so a
+  logo is read once per run rather than once per monitor.
+- While the text shadow is drawn, pictures inside the text must not be drawn. The panel and every
+  picture object share one `Rc<Cell<bool>>`: the panel sets it to `true` for the shadow and back
+  to `false`, and each picture checks it (`render/pictures.rs`, `render/panel.rs` `TextPen`).
+
 ## Strings: `String` and `&str`
 
 - `String`: text you own, which can grow (like Java's `StringBuilder`, or Python's `str`).

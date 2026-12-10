@@ -63,6 +63,13 @@ replaces every `{Token}` by asking [`SysInfo`](../../engine/src/sysinfo/mod.rs) 
 asks `system.rs`, `network.rs`, `wmi.rs` or `files.rs`, and remembers each answer so `{IPv4}`
 used twice is only looked up once. Empty lines are dropped.
 
+A `{picture:logo.png}` field isn't looked up: `expand` wraps its text between two
+**private-use characters**, `U+E000` and `U+E001`. Unicode leaves those for programs to use
+internally, so they never come from system information, and the drawing code can find the
+picture again (`template.rs` `segments`). Outputs that are only text, like the inventory file and
+`--info`, remove pictures first (`InfoBlock::without_pictures`). A relative picture path is
+looked up in the profile's folder, which `load_config` stores in `Config.base_dir`.
+
 **9. Draw each monitor.** For each monitor:
 
 - `choose_backdrop` decides what goes behind the text: the user's wallpaper, a colour, or a
@@ -73,6 +80,15 @@ used twice is only looked up once. Empty lines are dropped.
   scales the part that's visible), then the panel (`render/panel.rs` `draw_panel`).
 - The panel is drawn in three passes: **lay out** each row as measured text, **measure** the
   total size and place the panel in the chosen corner (`layout::place_panel`), then **draw**.
+- A row with pictures is laid out by `rich_text` ([`render/pictures.rs`](../../engine/src/render/pictures.rs)).
+  Each picture becomes the character `U+FFFC` in the text, and DirectWrite is told "this
+  character is an object": our `PictureObject` (see
+  [chapter 4](04-windows-concepts.md#the-other-direction-windows-calling-our-object)). DirectWrite
+  then moves the following text along and makes the line taller, as a word processor does. The
+  picture itself is loaded and shrunk once per run and kept in `Gfx`, so the second monitor
+  reuses it. Because a picture can make a value taller than its label, `line_up` in
+  `render/panel.rs` moves one of them down so both sit on the same **baseline**, the line the
+  letters stand on.
 - `save_png` writes `monitor0_2560x1440_<time>.png`. The name is new every time because Windows
   caches wallpapers by file name.
 
