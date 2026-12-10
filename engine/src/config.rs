@@ -74,6 +74,12 @@ pub struct Config {
     pub wallpaper_override: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback_background_color: Option<String>,
+
+    /// The folder the profile was loaded from. Relative picture paths, like
+    /// `{picture:logo.png}`, are found there, so a profile and its pictures can be copied
+    /// together. It isn't saved: it's wherever the file is.
+    #[serde(skip)]
+    pub base_dir: Option<std::path::PathBuf>,
 }
 
 /// One line of the panel: a label, and a value that may contain `{Tokens}`.
@@ -203,6 +209,7 @@ impl Default for Config {
             export: Export::default(),
             wallpaper_override: None,
             fallback_background_color: None,
+            base_dir: None,
         }
     }
 }

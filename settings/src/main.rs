@@ -27,6 +27,14 @@ mod config;
 mod info;
 #[cfg(windows)]
 mod native;
+// Shared with the engine: turning BgInfo's pictures into PNG files, used by `bgi.rs`.
+#[path = "../../engine/src/picture.rs"]
+#[allow(dead_code)]
+mod picture;
+// Shared with the engine: reading and writing `{picture:...}` tokens.
+#[path = "../../engine/src/template.rs"]
+#[allow(dead_code)]
+mod template;
 
 #[cfg(windows)]
 fn main() {

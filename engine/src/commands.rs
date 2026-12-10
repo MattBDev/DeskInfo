@@ -229,6 +229,12 @@ pub fn print(text: &str) {
 /// log entry. If the file is locked (an editor may be saving it right now), it tries again a few
 /// times before giving up.
 pub fn load_config(path: &Path) -> Config {
+    let mut config = read_config(path);
+    config.base_dir = path.parent().map(Path::to_path_buf);
+    config
+}
+
+fn read_config(path: &Path) -> Config {
     if crate::bgi::is_bgi(path) {
         return load_bgi(path);
     }
@@ -257,7 +263,18 @@ fn load_bgi(path: &Path) -> Config {
         .map_err(|e| e.to_string())
         .and_then(|bytes| crate::bgi::import(&bytes));
     match result {
-        Ok(import) => {
+        Ok(mut import) => {
+            // The pictures go in DeskInfo's own folder: the .bgi's folder may be read-only.
+            crate::bgi::save_pictures(&mut import, &win::Paths::local().join("pictures"));
+            // Once per run: `--watch` reloads the file on every redraw.
+            static TIP_SHOWN: std::sync::Once = std::sync::Once::new();
+            TIP_SHOWN.call_once(|| {
+                log(&format!(
+                    "{}: read as a BgInfo file. Open it in the settings app and save it as \
+                     .json: it then loads faster and you can edit it.",
+                    path.display()
+                ))
+            });
             for note in &import.notes {
                 log(&format!("{}: {note}", path.display()));
             }
@@ -302,6 +319,7 @@ fn write_export(cfg: &Config, info: &InfoBlock) {
     if !cfg.export.enabled || cfg.export.path.trim().is_empty() {
         return;
     }
+    let info = info.clone().without_pictures();
     let fields: Vec<(String, String)> = info
         .rows
         .iter()
@@ -321,10 +339,11 @@ fn write_export(cfg: &Config, info: &InfoBlock) {
     }
 }
 
-/// Collects the system information and fills in every line of the config.
+/// Collects the system information and fills in every line of the config, as text (without
+/// pictures).
 pub fn info_block(cfg: &Config) -> InfoBlock {
     let mut source = sysinfo::SysInfo::new(cfg.hide_virtual_adapters);
-    crate::render::build_info(cfg, &mut source)
+    crate::render::build_info(cfg, &mut source).without_pictures()
 }
 
 /// The filled-in lines as JSON, for `--info-json` (the settings app reads this).

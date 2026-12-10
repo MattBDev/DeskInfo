@@ -13,15 +13,16 @@ use crate::win::to_hstring;
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_EXTEND_MODE_WRAP, ID2D1RenderTarget,
+    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_EXTEND_MODE_WRAP, ID2D1Bitmap,
+    ID2D1RenderTarget,
 };
 use windows::Win32::Graphics::Imaging::{
     GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat32bppPBGRA,
     IWICBitmap, IWICBitmapFrameDecode, IWICBitmapSource, WICBitmapCacheOnLoad,
     WICBitmapDitherTypeNone, WICBitmapEncoderNoCache, WICBitmapInterpolationModeHighQualityCubic,
-    WICBitmapPaletteTypeMedianCut, WICBitmapTransformOptions, WICBitmapTransformRotate90,
-    WICBitmapTransformRotate180, WICBitmapTransformRotate270, WICDecodeMetadataCacheOnDemand,
-    WICRect,
+    WICBitmapLockWrite, WICBitmapPaletteTypeMedianCut, WICBitmapTransformOptions,
+    WICBitmapTransformRotate90, WICBitmapTransformRotate180, WICBitmapTransformRotate270,
+    WICDecodeMetadataCacheOnDemand, WICRect,
 };
 use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PropVariantClear};
 use windows::Win32::System::Variant::VT_UI2;
@@ -32,6 +33,7 @@ use windows_core::{Interface, Result};
 const ORIENTATION_QUERIES: [&str; 2] = ["/app1/ifd/{ushort=274}", "/ifd/{ushort=274}"];
 
 /// A picture loaded into memory, already turned the right way up.
+#[derive(Clone)]
 pub struct Image {
     source: IWICBitmapSource,
     pub width: u32,
@@ -82,6 +84,88 @@ impl Gfx {
                 height,
             })
         }
+    }
+
+    /// Loads a picture for the panel. `width_for` gets the picture's own width and returns the
+    /// width to draw it at; the height keeps the picture's shape. The shrinking happens here, once, with the best (cubic) filter, so
+    /// only the pixels actually drawn stay in memory: a 831×831 logo shown 189 wide keeps 189×189
+    /// pixels.
+    ///
+    /// With `transparent`, pixels the colour of the top-left one become see-through. That's for
+    /// logos saved without transparency, as every BgInfo logo is. Pictures that have their own
+    /// transparency (PNG, WebP, GIF, TIFF) keep it either way: the pixel format below has alpha.
+    pub(super) fn load_picture(
+        &self,
+        path: &str,
+        width_for: impl Fn(u32) -> u32,
+        transparent: bool,
+    ) -> Result<Image> {
+        let image = self.load_image(path)?;
+        let width = width_for(image.width);
+        // SAFETY: WIC calls on objects we own. The locked pixel buffer is only used while
+        // `lock` is alive, and only inside the size `GetDataPointer` reported.
+        unsafe {
+            let mut source = image.source.clone();
+            if transparent {
+                // A copy we're allowed to change, in premultiplied BGRA.
+                let bitmap = self
+                    .wic
+                    .CreateBitmapFromSource(&source, WICBitmapCacheOnLoad)?;
+                let everything = WICRect {
+                    X: 0,
+                    Y: 0,
+                    Width: image.width as i32,
+                    Height: image.height as i32,
+                };
+                {
+                    let lock = bitmap.Lock(&everything, WICBitmapLockWrite.0 as u32)?;
+                    let stride = lock.GetStride()? as usize;
+                    let (mut size, mut data) = (0u32, std::ptr::null_mut::<u8>());
+                    lock.GetDataPointer(&mut size, &mut data)?;
+                    let pixels = std::slice::from_raw_parts_mut(data, size as usize);
+                    clear_background(pixels, stride, image.width as usize, image.height as usize);
+                }
+                source = bitmap.cast()?;
+            }
+            let (out_width, out_height) = if width == 0 || width == image.width {
+                (image.width, image.height)
+            } else {
+                let height = (image.height as f32 * width as f32 / image.width as f32).round();
+                (width, (height as u32).max(1))
+            };
+            if (out_width, out_height) != (image.width, image.height) {
+                let scaler = self.wic.CreateBitmapScaler()?;
+                scaler.Initialize(
+                    &source,
+                    out_width,
+                    out_height,
+                    WICBitmapInterpolationModeHighQualityCubic,
+                )?;
+                // Do the shrinking now and keep only the result.
+                source = self
+                    .wic
+                    .CreateBitmapFromSource(&scaler, WICBitmapCacheOnLoad)?
+                    .cast()?;
+            }
+            Ok(Image {
+                source,
+                width: out_width,
+                height: out_height,
+            })
+        }
+    }
+
+    /// Makes a Direct2D bitmap of `image` for this canvas.
+    ///
+    /// # Safety
+    /// `canvas` must be a live render target.
+    pub(super) unsafe fn d2d_bitmap(
+        &self,
+        canvas: &ID2D1RenderTarget,
+        image: &Image,
+    ) -> Result<ID2D1Bitmap> {
+        // SAFETY: see the function's safety note.
+        unsafe { canvas.CreateBitmapFromWicBitmap(&image.source, None) }
     }
 
     /// Can Windows read this picture?
@@ -221,6 +305,26 @@ impl Gfx {
             );
         }
         Ok(())
+    }
+}
+
+/// Makes every pixel that has the top-left pixel's colour see-through. `pixels` are 4 bytes each
+/// (blue, green, red, alpha), `stride` bytes per row. Premultiplied alpha means a see-through
+/// pixel is all zeros.
+fn clear_background(pixels: &mut [u8], stride: usize, width: usize, height: usize) {
+    if pixels.len() < 4 {
+        return;
+    }
+    let key = [pixels[0], pixels[1], pixels[2], pixels[3]];
+    for y in 0..height {
+        for x in 0..width {
+            let at = y * stride + x * 4;
+            if let Some(pixel) = pixels.get_mut(at..at + 4)
+                && pixel == key
+            {
+                pixel.fill(0);
+            }
+        }
     }
 }
 

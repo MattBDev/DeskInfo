@@ -20,6 +20,7 @@ mod cli;
 mod config;
 mod export;
 mod layout;
+mod picture;
 mod template;
 
 #[cfg(windows)]

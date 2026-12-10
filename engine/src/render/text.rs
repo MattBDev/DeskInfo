@@ -10,7 +10,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS,
     DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteTextFormat, IDWriteTextLayout,
+    DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteInlineObject, IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows_core::Result;
 
@@ -114,6 +114,18 @@ impl Gfx {
         max_width: f32,
         underline: bool,
     ) -> Result<Text> {
+        self.text_with_objects(text, format, max_width, underline, &[])
+    }
+
+    /// [`Gfx::text`], with pictures put in at the given positions (see `pictures.rs`).
+    pub(super) fn text_with_objects(
+        &self,
+        text: &str,
+        format: &IDWriteTextFormat,
+        max_width: f32,
+        underline: bool,
+        objects: &[(u32, IDWriteInlineObject)],
+    ) -> Result<Text> {
         // DirectWrite wants UTF-16 (see `docs/guide/03-pointers-strings-structs.md`). No
         // terminating zero here: we pass the length along with the characters.
         let utf16: Vec<u16> = text.encode_utf16().collect();
@@ -136,6 +148,13 @@ impl Gfx {
                     length: utf16.len() as u32,
                 };
                 layout.SetUnderline(true, everything)?;
+            }
+            for (position, object) in objects {
+                let one_character = DWRITE_TEXT_RANGE {
+                    startPosition: *position,
+                    length: 1,
+                };
+                layout.SetInlineObject(object, one_character)?;
             }
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;

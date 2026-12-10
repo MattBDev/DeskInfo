@@ -86,6 +86,43 @@ foreach ($cfg in Get-ChildItem "$PSScriptRoot\previews\*.json") {
     }
 }
 
+# ---- pictures in the panel: a picture on its own line (relative path, PNG with transparency)
+# and one inside a text line (a BMP with a white background made see-through), with a shadow.
+$picDir = Join-Path $work 'pictures'
+New-Item -ItemType Directory -Force $picDir | Out-Null
+$logo = [System.Drawing.Bitmap]::new(400, 200)
+$g = [System.Drawing.Graphics]::FromImage($logo)
+$g.Clear([System.Drawing.Color]::Transparent)
+$g.FillEllipse([System.Drawing.Brushes]::Gold, 10, 10, 380, 180)
+$g.DrawString('LOGO', [System.Drawing.Font]::new('Segoe UI', 60), [System.Drawing.Brushes]::Navy, 70, 40)
+$g.Dispose(); $logo.Save((Join-Path $picDir 'logo.png'), [System.Drawing.Imaging.ImageFormat]::Png); $logo.Dispose()
+$icon = [System.Drawing.Bitmap]::new(64, 64)
+$g = [System.Drawing.Graphics]::FromImage($icon)
+$g.Clear([System.Drawing.Color]::White)
+$g.FillRectangle([System.Drawing.Brushes]::Crimson, 12, 12, 40, 40)
+$g.Dispose(); $icon.Save((Join-Path $picDir 'icon.bmp'), [System.Drawing.Imaging.ImageFormat]::Bmp); $icon.Dispose()
+$picCfg = Join-Path $picDir 'pictures.json'
+$plainCfg = Join-Path $picDir 'plain.json'
+Set-Content $picCfg '{"position":"Center","textShadow":true,"panelColor":"#80000000","lines":[{"label":"","value":"{picture:logo.png|width=160}"},{"label":"Computer:","value":"{picture:icon.bmp|width=24|transparent} {ComputerName}"},{"label":"Missing:","value":"{picture:nope.png} still shown"}]}'
+Set-Content $plainCfg '{"position":"Center","textShadow":true,"panelColor":"#80000000","lines":[{"label":"Computer:","value":"{ComputerName}"},{"label":"Missing:","value":"still shown"}]}'
+$logLines = if (Test-Path "$env:LOCALAPPDATA\DeskInfo\deskinfo.log") { @(Get-Content "$env:LOCALAPPDATA\DeskInfo\deskinfo.log").Count } else { 0 }
+foreach ($size in @(@{ s = '1920x1080'; d = 96 }, @{ s = '3840x2160'; d = 144 })) {
+    $withPics = Join-Path $previews "pictures-$($size.s)@$($size.d).png"
+    $without = Join-Path $work "plain-$($size.s)@$($size.d).png"
+    $r1 = Run "--preview --out `"$withPics`" --size $($size.s) --dpi $($size.d) --config `"$picCfg`""
+    $r2 = Run "--preview --out `"$without`" --size $($size.s) --dpi $($size.d) --config `"$plainCfg`""
+    $drawn = $r1.Code -eq 0 -and $r2.Code -eq 0 -and (Test-Path $withPics) -and
+        ((Get-FileHash $withPics).Hash -ne (Get-FileHash $without).Hash)
+    Check "pictures drawn $($size.s)@$($size.d)" $drawn ''
+}
+$picLog = @(Get-Content "$env:LOCALAPPDATA\DeskInfo\deskinfo.log" | Select-Object -Skip $logLines)
+$missing = @($picLog -match 'Cannot load picture')
+Check 'pictures: only the missing one is reported' ($missing.Count -ge 1 -and -not ($missing -match 'logo\.png|icon\.bmp')) ($missing -join '<br>')
+$r = Run "--info-json --config `"$picCfg`""
+$picInfo = $r.Text | ConvertFrom-Json
+$computerRow = $picInfo.rows | Where-Object label -eq 'Computer:'
+Check 'pictures: text outputs leave them out' (($picInfo.rows.Count -eq 2) -and ($computerRow.value -eq $env:COMPUTERNAME)) "$($picInfo.rows.Count) rows, '$($computerRow.value)'"
+
 # ---- export
 $csv = Join-Path $work 'inventory.csv'
 $ecfg = Join-Path $work 'export.json'
