@@ -65,6 +65,31 @@ execution alias for `DeskInfo.exe`), `winapp cert generate` for a self-signed ce
 `winapp package` + `winapp sign`, and install the .cer in Trusted People on target PCs. In a package,
 "run at logon" should use a `windows.startupTask` extension instead of the HKCU Run key.
 
+### Why the settings app is not launched with `winapp run`
+
+We tried (winapp CLI 0.8.0, Windows App SDK 2.7.2) and decided to stay self-contained and unpackaged.
+`winapp run` always registers a package identity and launches through it, and has no unpackaged
+mode for a Rust exe (`-p WindowsPackageType=None` only exists for `.csproj`). It also needs a
+`Package.appxmanifest`; `winapp init . --use-defaults` generates one in `settings/`.
+
+- **Self-contained build under identity crashes.** `windows_reactor_setup::as_self_contained()`
+  embeds a manifest that activates the bundled runtime. In a package the package manifest wins and
+  declares no runtime, so the app dies at startup with `0xC0000602` (fail-fast inside
+  `CoreMessagingXP`; run `winapp run ... --debug-output` to see it). The same exe starts fine
+  unpackaged.
+- **What does work (framework-dependent).** Add
+  `<PackageDependency Name="Microsoft.WindowsAppRuntime.2" MinVersion="2.6.4.0" Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />`
+  under `<Dependencies>`, skip `as_self_contained()` in `build.rs` (for example behind an env var),
+  build into a separate target dir so the bundled DLLs don't mix in, then
+  `winapp run ./<target-dir>/debug`. The window opened and stayed responsive. The cost: an
+  installed Windows App Runtime 2.x is required, a second build configuration, and a manifest and
+  `Assets/` to maintain. Not worth it until we actually ship an MSIX.
+- **Tooling notes.** `rustc` 1.95 or newer is required (`rust-version` in `settings/Cargo.toml`);
+  `rustup update stable` fixed a 1.88 install. `winapp run` leaves the package registered; remove
+  it with `Get-AppxPackage DeskInfo.Settings | Remove-AppxPackage`.
+
+To run the settings app for development, use `cargo run` or `settings\target\debug\DeskInfoSettings.exe`.
+
 ## Watcher memory
 
 `--watch` used to draw in-process, which left Direct2D, DirectWrite, WIC, COM and WMI loaded all
