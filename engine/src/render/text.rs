@@ -8,8 +8,8 @@ use super::Gfx;
 use crate::win::{string_from_utf16, to_hstring};
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS,
-    DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_LINE_METRICS,
+    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteInlineObject, IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows_core::Result;
@@ -22,6 +22,9 @@ pub(super) struct Text {
     pub layout: IDWriteTextLayout,
     pub width: f32,
     pub height: f32,
+    /// From the top to the baseline (the line letters sit on). A picture in the text can push
+    /// it down; the panel uses it to line labels up with their values.
+    pub baseline: f32,
 }
 
 impl Gfx {
@@ -158,10 +161,18 @@ impl Gfx {
             }
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
+            // Our text is always one line, so the first line's baseline is the one.
+            let mut lines = [DWRITE_LINE_METRICS::default()];
+            let mut count = 0;
+            let baseline = match layout.GetLineMetrics(Some(&mut lines), &mut count) {
+                Ok(()) => lines[0].baseline,
+                Err(_) => metrics.height * 0.8, // more than one line: a rough guess is fine
+            };
             Ok(Text {
                 layout,
                 width: metrics.width.min(max_width),
                 height: metrics.height,
+                baseline,
             })
         }
     }

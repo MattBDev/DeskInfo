@@ -143,6 +143,8 @@ normal DeskInfo profile and lists anything it couldn't convert. The user-facing 
 | `OpaqueTextBox` | `panelColor`: the background colour, or transparent |
 | `TextWidth2` (when not the default) | `textWidthLimit`, converted from twips to pixels |
 | `RTF` | `lines`: labels, values, fonts, sizes, colours, bold/italic/underline and `\ql`/`\qc`/`\qr` alignment |
+| `RTF` pictures (`{\pict ...}`, Edit › Insert Image) | `{picture:...}` fields where the picture was, `width` from `\picwgoal`. `\pngblip` and `\jpegblip` are kept as they are; `\dibitmap`, and the bitmap inside a `\wmetafile` (how RichEdit stores an inserted image), become a PNG. Vector WMF/EMF drawings get a note |
+| `RTF` bullets (`{\pntext ...}`) | "• " in front of the label |
 | Built-in fields (§3) | DeskInfo tokens such as `{CPU}` and `{IPv4}` |
 | Custom fields `0`, `1`, `2`, `3`, `5`, `6` (§4) | `{reg:...}` (the `64` is dropped: DeskInfo is 64-bit), `{fileversion:...}`, `{file:...}`, `{env:...}`, `{filetime:...}`, `{wmiq:...}` |
 | Custom field `4` (VB Script) | Not converted, and never run. A note suggests rewriting it in PowerShell for `{script:...}` |
