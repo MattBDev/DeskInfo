@@ -10,6 +10,7 @@ name = "DeskInfoSettings"
 path = "src/main.rs"
 
 [dependencies]
+miniz_oxide = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

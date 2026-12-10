@@ -34,6 +34,7 @@
 //! that walks through text one character at a time.
 
 use crate::config::{Config, Line, LineStyle};
+use crate::picture;
 use std::path::Path;
 
 /// The result of converting a `.bgi` file.
@@ -41,6 +42,9 @@ pub struct Import {
     pub config: Config,
     /// Plain-language notes about settings that couldn't be converted.
     pub notes: Vec<String>,
+    /// Pictures from the layout, as (file name, file bytes). The lines refer to them as
+    /// `{picture:file name}`; [`save_pictures`] writes them to disk.
+    pub pictures: Vec<(String, Vec<u8>)>,
 }
 
 /// Does this path look like a BgInfo file (by its extension)?
@@ -257,11 +261,32 @@ struct Run {
     style: RunStyle,
 }
 
+/// The place of a picture in the text. Each picture leaves this one character in its
+/// paragraph (Unicode's "object replacement character", made for exactly this), and the
+/// pictures themselves are kept in [`RtfDocument::pictures`] in the same order.
+const PICTURE_MARK: char = '\u{FFFC}';
+
+/// A picture as the RTF stores it: its format word, its displayed width and its bytes.
+#[derive(Debug, Default, Clone)]
+struct RtfPicture {
+    /// "pngblip", "jpegblip", "wmetafile", "dibitmap"...
+    format: String,
+    /// `\picwgoal`: the width it's shown at, in twips (1/1440 inch).
+    goal_width: i32,
+    data: Vec<u8>,
+    /// Half a byte waiting for its other half, while reading the hex digits.
+    high_nibble: Option<u8>,
+}
+
 #[derive(Debug, Default)]
 struct RtfDocument {
     paragraphs: Vec<Vec<Run>>,
     /// Each paragraph's alignment ("Left", "Center" or "Right"), in the same order.
     alignments: Vec<&'static str>,
+    /// Whether each paragraph is a bulleted list item, in the same order.
+    bullets: Vec<bool>,
+    /// Every picture, in the order of the [`PICTURE_MARK`]s in the text.
+    pictures: Vec<RtfPicture>,
     /// (font number, font name).
     fonts: Vec<(i32, String)>,
     /// The colour table. `None` is "automatic" (RTF's default text colour).
@@ -274,6 +299,10 @@ enum Destination {
     Text,
     FontTable,
     ColorTable,
+    /// Inside `{\pict ...}`: hex digits of picture data.
+    Picture,
+    /// `{\pntext ...}`: the bullet or number in front of a list item.
+    ListText,
     Ignore,
 }
 
@@ -300,6 +329,10 @@ struct RtfParser {
     rgb: Option<(u8, u8, u8)>,
     /// Characters still to skip after a `\u` code point.
     skip: usize,
+    /// The picture being read, inside `{\pict ...}`.
+    picture: RtfPicture,
+    /// The current paragraph is a bulleted list item.
+    bullet: bool,
 }
 
 impl RtfParser {
@@ -330,6 +363,18 @@ impl RtfParser {
                     self.doc.colors.push(self.rgb.take());
                 }
             }
+            Destination::Picture => {
+                // Two hex digits make one byte. The 4 MB of hex in a big picture go straight
+                // into bytes, never into a second copy of the text.
+                if let Some(digit) = c.to_digit(16) {
+                    let digit = digit as u8;
+                    match self.picture.high_nibble.take() {
+                        Some(high) => self.picture.data.push(high << 4 | digit),
+                        None => self.picture.high_nibble = Some(digit),
+                    }
+                }
+            }
+            Destination::ListText => self.bullet = true,
             Destination::Ignore => {}
         }
     }
@@ -340,6 +385,21 @@ impl RtfParser {
                 .paragraphs
                 .push(std::mem::take(&mut self.paragraph));
             self.doc.alignments.push(self.state.align);
+            self.doc.bullets.push(std::mem::take(&mut self.bullet));
+        }
+    }
+
+    /// Leaves a `{ }` group. Leaving a `{\pict ...}` group finishes the picture.
+    fn end_group(&mut self) {
+        let Some(outer) = self.stack.pop() else {
+            return;
+        };
+        let leaving_picture = self.state.destination == Destination::Picture
+            && outer.destination != Destination::Picture;
+        self.state = outer;
+        if leaving_picture {
+            self.doc.pictures.push(std::mem::take(&mut self.picture));
+            self.emit(PICTURE_MARK);
         }
     }
 
@@ -351,9 +411,21 @@ impl RtfParser {
             "tab" => self.emit('\t'),
             "fonttbl" => self.state.destination = Destination::FontTable,
             "colortbl" => self.state.destination = Destination::ColorTable,
-            "stylesheet" | "info" | "pict" | "header" | "footer" | "listtable"
-            | "listoverridetable" | "rsidtbl" | "generator" | "xmlnstbl" | "themedata"
-            | "colorschememapping" | "latentstyles" | "datastore" | "object" => {
+            "pict" => {
+                self.state.destination = Destination::Picture;
+                self.picture = RtfPicture::default();
+            }
+            "pngblip" | "jpegblip" | "wmetafile" | "dibitmap" | "wbitmap" | "emfblip"
+            | "macpict" | "pmmetafile"
+                if self.state.destination == Destination::Picture =>
+            {
+                self.picture.format = word.to_string()
+            }
+            "picwgoal" => self.picture.goal_width = param.unwrap_or(0),
+            "pntext" => self.state.destination = Destination::ListText,
+            "stylesheet" | "info" | "header" | "footer" | "listtable" | "listoverridetable"
+            | "rsidtbl" | "generator" | "xmlnstbl" | "themedata" | "colorschememapping"
+            | "latentstyles" | "datastore" | "object" => {
                 self.state.destination = Destination::Ignore
             }
             "f" if self.state.destination == Destination::FontTable => {
@@ -418,6 +490,8 @@ fn parse_rtf(rtf: &str) -> RtfDocument {
         font_name: String::new(),
         rgb: None,
         skip: 0,
+        picture: RtfPicture::default(),
+        bullet: false,
     };
     let mut i = 0;
     while i < chars.len() {
@@ -425,11 +499,7 @@ fn parse_rtf(rtf: &str) -> RtfDocument {
         i += 1;
         match c {
             '{' => p.stack.push(p.state.clone()),
-            '}' => {
-                if let Some(outer) = p.stack.pop() {
-                    p.state = outer;
-                }
-            }
+            '}' => p.end_group(),
             '\r' | '\n' => {} // line breaks in the RTF source mean nothing
             '\\' => {
                 let Some(&next) = chars.get(i) else { break };
@@ -482,6 +552,7 @@ fn parse_rtf(rtf: &str) -> RtfDocument {
     if !p.paragraph.is_empty() {
         p.doc.paragraphs.push(p.paragraph);
         p.doc.alignments.push(p.state.align);
+        p.doc.bullets.push(p.bullet);
     }
     p.doc
 }
@@ -581,6 +652,23 @@ fn convert(file: &BgiFile) -> Import {
         ..Config::default()
     };
 
+    let (pictures, picture_fields) = convert_pictures(&doc, &mut notes);
+    let mut picture_fields = picture_fields.into_iter();
+    // Puts each picture's `{picture:...}` field where its mark is.
+    let mut place_pictures = |text: &str| -> String {
+        text.split(PICTURE_MARK)
+            .enumerate()
+            .flat_map(|(i, piece)| {
+                let field = if i > 0 {
+                    picture_fields.next().unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                [field, piece.to_string()]
+            })
+            .collect()
+    };
+
     // Each paragraph becomes a line: the text before the first tab is the label, the rest is
     // the value.
     let mut base: Option<(RunStyle, RunStyle)> = None;
@@ -593,9 +681,31 @@ fn convert(file: &BgiFile) -> Import {
             });
             continue;
         }
-        let (label_runs, value_runs) = split_at_first_tab(paragraph);
-        let label = fields.replace(&join(&label_runs), &mut notes);
-        let value = fields.replace(&join(&value_runs).replace('\t', " "), &mut notes);
+        let (mut label_runs, mut value_runs) = split_at_first_tab(paragraph);
+        // A paragraph holding only pictures is a picture line: it goes in the value, and
+        // DeskInfo draws a line with no label and only pictures from the left edge.
+        if value_runs.is_empty()
+            && join(&label_runs)
+                .replace(PICTURE_MARK, "")
+                .trim()
+                .is_empty()
+        {
+            std::mem::swap(&mut label_runs, &mut value_runs);
+        }
+        let mut label = place_pictures(&fields.replace(&join(&label_runs), &mut notes));
+        let mut value =
+            place_pictures(&fields.replace(&join(&value_runs).replace('\t', " "), &mut notes));
+        if doc.bullets.get(index) == Some(&true) {
+            let text = if label.trim().is_empty() {
+                &mut value
+            } else {
+                &mut label
+            };
+            *text = format!("• {}", text.trim_start());
+        }
+        if label.trim().is_empty() && value.trim().is_empty() {
+            continue; // only pictures that couldn't be converted
+        }
         let label_style = first_visible_style(&label_runs);
         let value_style = first_visible_style(&value_runs).or_else(|| label_style.clone());
 
@@ -676,7 +786,87 @@ fn convert(file: &BgiFile) -> Import {
              Behavior page."
         ));
     }
-    Import { config, notes }
+    Import {
+        config,
+        notes,
+        pictures,
+    }
+}
+
+/// Turns the layout's pictures into files. Returns the files, as (name, bytes), and for each
+/// picture in order its `{picture:...}` field ("" if it couldn't be converted).
+///
+/// A file is named after a fingerprint of its bytes, so the same picture always gets the same
+/// name: importing a file again, or two profiles with the same logo, share one file.
+fn convert_pictures(
+    doc: &RtfDocument,
+    notes: &mut Vec<String>,
+) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut fields = Vec::new();
+    for rtf_picture in &doc.pictures {
+        match picture::from_rtf(&rtf_picture.format, &rtf_picture.data) {
+            Ok(converted) => {
+                let name = format!(
+                    "picture-{:016x}.{}",
+                    picture::fnv1a(&converted.bytes),
+                    converted.extension
+                );
+                let mut field = format!("{{picture:{name}");
+                // BgInfo's displayed width is in twips; DeskInfo's in pixels at 96 per inch.
+                if rtf_picture.goal_width > 0 {
+                    let pixels =
+                        (rtf_picture.goal_width as f32 / TWIPS_PER_INCH as f32 * 96.0).round();
+                    field.push_str(&format!("|width={pixels}"));
+                }
+                field.push('}');
+                if !files.iter().any(|(n, _)| *n == name) {
+                    files.push((name, converted.bytes));
+                }
+                fields.push(field);
+            }
+            Err(reason) => {
+                notes.push(format!(
+                    "A picture in the layout wasn't converted: {reason}. Add it again on the \
+                     Content page with Insert picture, from a PNG, JPEG or WebP file."
+                ));
+                fields.push(String::new());
+            }
+        }
+    }
+    (files, fields)
+}
+
+/// Writes the imported pictures into `dir` (files already there are left alone: the name says
+/// what's in them) and points the `{picture:...}` fields at them.
+pub fn save_pictures(import: &mut Import, dir: &Path) {
+    if import.pictures.is_empty() {
+        return;
+    }
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        import.notes.push(format!(
+            "The pictures couldn't be saved in {}: {e}",
+            dir.display()
+        ));
+        return;
+    }
+    for (name, bytes) in &import.pictures {
+        let path = dir.join(name);
+        if !path.exists()
+            && let Err(e) = std::fs::write(&path, bytes)
+        {
+            import.notes.push(format!(
+                "The picture {} couldn't be saved: {e}",
+                path.display()
+            ));
+        }
+        let full = path.to_string_lossy();
+        for line in &mut import.config.lines {
+            for text in [&mut line.label, &mut line.value] {
+                *text = text.replace(&format!("{{picture:{name}"), &format!("{{picture:{full}"));
+            }
+        }
+    }
 }
 
 /// Which monitors to draw on.
@@ -812,10 +1002,10 @@ fn join(runs: &[Run]) -> String {
     runs.iter().map(|r| r.text.as_str()).collect()
 }
 
-/// The style of the first run that has something other than spaces in it.
+/// The style of the first run that has text in it (not only spaces or pictures).
 fn first_visible_style(runs: &[Run]) -> Option<RunStyle> {
     runs.iter()
-        .find(|r| !r.text.trim().is_empty())
+        .find(|r| !r.text.replace(PICTURE_MARK, "").trim().is_empty())
         .map(|r| r.style.clone())
 }
 
@@ -1017,7 +1207,7 @@ User Name:\tab\protect <User Name>\protect0\par
 
     #[test]
     fn converts_the_default_file() {
-        let Import { config, notes } = import(&default_bgi()).unwrap();
+        let Import { config, notes, .. } = import(&default_bgi()).unwrap();
         let lines: Vec<(&str, &str)> = config
             .lines
             .iter()
@@ -1065,7 +1255,7 @@ User Name:\tab\protect <User Name>\protect0\par
             record("", GROUP_END, &[]),
         ]
         .concat();
-        let Import { config, notes } = import(&bytes).unwrap();
+        let Import { config, notes, .. } = import(&bytes).unwrap();
         let values: Vec<&str> = config.lines.iter().map(|l| l.value.as_str()).collect();
         assert_eq!(
             values,
@@ -1096,7 +1286,7 @@ User Name:\tab\protect <User Name>\protect0\par
             text("RTF", r"{\rtf1 A}"),
         ]
         .concat();
-        let Import { config, notes } = import(&bytes).unwrap();
+        let Import { config, notes, .. } = import(&bytes).unwrap();
         assert_eq!(config.background.mode, "Color");
         assert_eq!(config.background.color, "#000000");
         assert_eq!(config.position, "TopCenter");
@@ -1115,7 +1305,7 @@ User Name:\tab\protect <User Name>\protect0\par
             text("RTF", r"{\rtf1 A}"),
         ]
         .concat();
-        let Import { config, notes } = import(&bytes).unwrap();
+        let Import { config, notes, .. } = import(&bytes).unwrap();
         assert_eq!(config.position, "CenterRight");
         assert_eq!(config.background.mode, "Image");
         assert_eq!(config.background.image_position, "Center");
@@ -1127,7 +1317,7 @@ User Name:\tab\protect <User Name>\protect0\par
     #[test]
     fn unknown_position_keeps_the_default_and_says_so() {
         let bytes = [number("Position", 9999), text("RTF", r"{\rtf1 A}")].concat();
-        let Import { config, notes } = import(&bytes).unwrap();
+        let Import { config, notes, .. } = import(&bytes).unwrap();
         assert_eq!(config.position, "TopRight");
         assert_eq!(notes.len(), 1);
     }
@@ -1184,7 +1374,7 @@ User Name:\tab\protect <User Name>\protect0\par
     fn all_nine_positions() {
         for &(id, name) in POSITIONS {
             let bytes = [number("Position", id), text("RTF", r"{\rtf1 A}")].concat();
-            let Import { config, notes } = import(&bytes).unwrap();
+            let Import { config, notes, .. } = import(&bytes).unwrap();
             assert_eq!(config.position, name);
             assert!(notes.is_empty(), "{notes:?}");
         }
@@ -1199,7 +1389,7 @@ User Name:\tab\protect <User Name>\protect0\par
             text("RTF", r"{\rtf1 A}"),
         ]
         .concat();
-        let Import { config, notes } = import(&bytes).unwrap();
+        let Import { config, notes, .. } = import(&bytes).unwrap();
         assert_eq!(config.background.image_position, "Tile");
         assert!(notes.is_empty(), "{notes:?}");
     }
@@ -1238,7 +1428,7 @@ User Name:\tab\protect <User Name>\protect0\par
             record("", GROUP_END, &[]),
         ]
         .concat();
-        let Import { config, notes } = import(&bytes).unwrap();
+        let Import { config, notes, .. } = import(&bytes).unwrap();
         assert_eq!(
             config.lines[0].value,
             "{reg:HKEY_LOCAL_MACHINE\\SOFTWARE\\Example\\Value}"
@@ -1281,12 +1471,131 @@ User Name:\tab\protect <User Name>\protect0\par
         assert!(notes[0].contains("Access database"), "{notes:?}");
     }
 
+    /// `{\pict ...}` with a 2×2 picture inside a metafile, written as hex like BgInfo does.
+    fn pict_group() -> String {
+        use crate::picture::tests::{dib, wmf};
+        let picture = wmf(&dib(
+            2,
+            2,
+            24,
+            &[],
+            &[&[0, 0, 255, 0, 255, 0], &[255, 0, 0, 255, 255, 255]],
+        ));
+        let hex: String = picture.iter().map(|b| format!("{b:02x}")).collect();
+        // Split the hex over several lines, as RichEdit does.
+        let lines: Vec<&str> = hex
+            .as_bytes()
+            .chunks(128)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect();
+        format!(
+            "{{\\pict{{\\*\\picprop}}\\wmetafile8\\picw53\\pich53\\picwgoal2835\\pichgoal2835 \n{}}}",
+            lines.join("\n")
+        )
+    }
+
+    #[test]
+    fn picture_on_its_own_line_and_inside_a_line() {
+        let pict = pict_group();
+        let rtf = format!(
+            "{{\\rtf1\\pard\\fi-2880\\li2880\\tx2880\\b {pict}\\par Boot Time:\\tab{pict}<Boot Time>\\par}}"
+        );
+        let Import {
+            config,
+            notes,
+            pictures,
+        } = import(&text("RTF", &rtf)).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        // The same picture twice is one file.
+        assert_eq!(pictures.len(), 1);
+        let (name, png) = &pictures[0];
+        assert!(
+            name.starts_with("picture-") && name.ends_with(".png"),
+            "{name}"
+        );
+        let (w, h, _, _) = crate::picture::tests::decode_png(png);
+        assert_eq!((w, h), (2, 2));
+
+        let field = format!("{{picture:{name}|width=189}}");
+        assert_eq!(config.lines[0].label, "");
+        assert_eq!(config.lines[0].value, field);
+        assert_eq!(config.lines[1].label, "Boot Time:");
+        assert_eq!(config.lines[1].value, format!("{field}{{BootTime}}"));
+        // The picture-only line doesn't decide the panel's font: the text line does.
+        assert!(config.value_bold);
+    }
+
+    #[test]
+    fn pictures_deskinfo_doesnt_draw() {
+        let rtf = r"{\rtf1 A:\tab x\par{\pict\emfblip 0102}\par}";
+        let Import {
+            config,
+            notes,
+            pictures,
+        } = import(&text("RTF", rtf)).unwrap();
+        assert!(pictures.is_empty());
+        assert_eq!(config.lines.len(), 1);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("EMF"), "{notes:?}");
+    }
+
+    #[test]
+    fn jpeg_pictures_are_kept_as_they_are() {
+        let rtf = r"{\rtf1{\pict\jpegblip\picwgoal1440 ffd8ffe0}\par}";
+        let Import {
+            config, pictures, ..
+        } = import(&text("RTF", rtf)).unwrap();
+        assert_eq!(pictures[0].1, [0xFF, 0xD8, 0xFF, 0xE0]);
+        assert!(pictures[0].0.ends_with(".jpg"));
+        assert!(config.lines[0].value.ends_with("|width=96}"));
+    }
+
+    #[test]
+    fn bulleted_line() {
+        let rtf = r"{\rtf1\pard{\pntext\f1\'B7\tab}{\*\pn\pnlvlblt\pnf1\pnindent0{\pntxtb\'B7}}\tx2880 Logon Server:\tab <Logon Server>\par\pard Next:\tab x\par}";
+        let Import { config, .. } = import(&text("RTF", rtf)).unwrap();
+        assert_eq!(config.lines[0].label, "• Logon Server:");
+        assert_eq!(config.lines[0].value, "{LogonServer}");
+        assert_eq!(config.lines[1].label, "Next:");
+    }
+
+    #[test]
+    fn saving_pictures() {
+        let rtf = format!("{{\\rtf1 {}\\par}}", pict_group());
+        let mut first = import(&text("RTF", &rtf)).unwrap();
+        let dir = std::env::temp_dir().join(format!("deskinfo-bgi-test-{}", std::process::id()));
+        save_pictures(&mut first, &dir);
+        let file = dir.join(&first.pictures[0].0);
+        assert!(file.exists());
+        assert_eq!(
+            first.config.lines[0].value,
+            format!("{{picture:{}|width=189}}", file.display())
+        );
+        // A second import finds the file already there and leaves it alone.
+        let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let mut second = import(&text("RTF", &rtf)).unwrap();
+        save_pictures(&mut second, &dir);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            modified
+        );
+        assert!(second.notes.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Checks a real `.bgi` file: `BGI_FILE=path cargo test bgi -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn real_file_from_env() {
         let path = std::env::var("BGI_FILE").expect("set BGI_FILE to a .bgi file");
-        let Import { config, notes } = import(&std::fs::read(path).unwrap()).unwrap();
+        let Import {
+            config,
+            notes,
+            pictures,
+        } = import(&std::fs::read(path).unwrap()).unwrap();
         println!("{}\n{notes:#?}", config.to_json());
+        for (name, bytes) in pictures {
+            println!("picture {name}: {} bytes", bytes.len());
+        }
     }
 }

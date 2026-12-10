@@ -21,10 +21,12 @@
 //! | `mod.rs`     | the data types, [`build_info`], and the top-level `render` |
 //! | `images.rs`  | load a picture, fit it on the screen, save a PNG           |
 //! | `text.rs`    | fonts and single lines of text                             |
+//! | `pictures.rs`| pictures inside lines of text (`{picture:...}`)            |
 //! | `panel.rs`   | arrange the rows into a panel and draw it                  |
 
 mod images;
 mod panel;
+mod pictures;
 mod text;
 
 pub use images::Image;
@@ -58,6 +60,10 @@ pub struct Gfx {
     d2d: ID2D1Factory,
     dwrite: IDWriteFactory,
     wic: IWICImagingFactory,
+    /// Panel pictures already loaded and sized, so each is read once per run, not once per
+    /// monitor (see `pictures.rs`). `RefCell` allows changing it through `&self`; the
+    /// "already borrowed?" check happens while the program runs instead of at compile time.
+    pictures: std::cell::RefCell<std::collections::HashMap<String, Option<Image>>>,
 }
 
 /// The monitor being drawn, in its own pixels: (0, 0) is its top-left corner.
@@ -107,6 +113,22 @@ pub struct InfoBlock {
     pub rows: Vec<Row>,
 }
 
+impl InfoBlock {
+    /// The same information with the pictures taken out, for outputs that are only text (the
+    /// inventory file and the info window). Lines that held only pictures are dropped.
+    pub fn without_pictures(mut self) -> InfoBlock {
+        use crate::template::strip_pictures;
+        self.title = strip_pictures(&self.title);
+        for row in &mut self.rows {
+            row.label = strip_pictures(&row.label);
+            row.value = strip_pictures(&row.value);
+        }
+        self.rows
+            .retain(|r| r.kind != RowKind::Line || !r.label.is_empty() || !r.value.is_empty());
+        self
+    }
+}
+
 /// Turns the config's lines into rows: fills in the `{Tokens}`, drops empty lines if asked, and
 /// limits how many values a line shows.
 ///
@@ -116,6 +138,12 @@ pub fn build_info(cfg: &Config, source: &mut dyn crate::template::Source) -> Inf
     use crate::template::{expand, limit_values};
     let mut rows = Vec::new();
     for line in &cfg.lines {
+        // A label can hold pictures too: `expand` turns their tokens into picture marks.
+        let label = if line.label.contains("{picture:") {
+            expand(&line.label, source)
+        } else {
+            line.label.clone()
+        };
         let kind = match line.kind.to_ascii_lowercase().as_str() {
             "separator" => RowKind::Separator,
             "spacer" => RowKind::Spacer,
@@ -130,7 +158,7 @@ pub fn build_info(cfg: &Config, source: &mut dyn crate::template::Source) -> Inf
             continue;
         }
         rows.push(Row {
-            label: line.label.clone(),
+            label,
             value,
             kind,
             style: line.style.clone().unwrap_or_default(),
@@ -158,6 +186,7 @@ impl Gfx {
                 d2d: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
                 dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
                 wic: CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?,
+                pictures: Default::default(),
             })
         }
     }

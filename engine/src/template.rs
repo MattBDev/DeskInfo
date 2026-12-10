@@ -6,6 +6,7 @@
 //! ```text
 //! {Name}          a built-in token, like {ComputerName}
 //! {kind:arg}      a custom token, like {env:PATH}, {reg:HKLM\...}, {wmiq:SELECT ...}
+//! {picture:path}  a picture, drawn where the token is (see [`PictureRef`])
 //! {{ and }}       a literal { or }
 //! ```
 //!
@@ -15,6 +16,107 @@
 //!
 //! The work happens in two steps: [`parse`] splits the template into [`Piece`]s, then
 //! [`expand`] turns each piece into text.
+
+/// Marks where a picture starts and ends in expanded text: `START path|options END`. These are
+/// "private use" characters, which Unicode leaves for programs to use internally, so they never
+/// turn up in system information. The renderer draws the picture in their place.
+pub const PICTURE_START: char = '\u{E000}';
+pub const PICTURE_END: char = '\u{E001}';
+
+/// A `{picture:...}` token: `{picture:logo.png}`, `{picture:logo.png|width=120|transparent}`.
+/// `|` separates the options because Windows paths can't contain it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PictureRef {
+    /// As written: absolute, relative to the profile's folder, or with `%VARIABLES%`.
+    pub path: String,
+    /// Width in pixels at 100 % scaling. 0 = the picture's own size.
+    pub width: f32,
+    /// Make the colour of the top-left pixel see-through, for logos saved without transparency.
+    pub transparent: bool,
+}
+
+impl PictureRef {
+    /// Reads the part after `picture:`.
+    pub fn parse(arg: &str) -> PictureRef {
+        let mut parts = arg.split('|');
+        let mut picture = PictureRef {
+            path: parts.next().unwrap_or("").trim().to_string(),
+            width: 0.0,
+            transparent: false,
+        };
+        for option in parts {
+            let option = option.trim();
+            if option.eq_ignore_ascii_case("transparent") {
+                picture.transparent = true;
+            } else if let Some((key, value)) = option.split_once('=')
+                && key.trim().eq_ignore_ascii_case("width")
+            {
+                picture.width = value.trim().parse::<f32>().unwrap_or(0.0).max(0.0);
+            }
+        }
+        picture
+    }
+
+    /// Writes it back as a token's argument (the part after `picture:`). The settings app
+    /// uses this; the engine only reads pictures.
+    #[allow(dead_code)]
+    pub fn to_arg(&self) -> String {
+        let mut arg = self.path.clone();
+        if self.width > 0.0 {
+            arg.push_str(&format!("|width={}", self.width));
+        }
+        if self.transparent {
+            arg.push_str("|transparent");
+        }
+        arg
+    }
+}
+
+/// A piece of expanded text: plain text, or a picture.
+#[derive(Debug, PartialEq)]
+pub enum Segment<'a> {
+    Text(&'a str),
+    Picture(PictureRef),
+}
+
+/// Splits expanded text into text and pictures, in order.
+pub fn segments(text: &str) -> Vec<Segment<'_>> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(PICTURE_START) {
+        let after = &rest[start + PICTURE_START.len_utf8()..];
+        let Some(end) = after.find(PICTURE_END) else {
+            break;
+        };
+        if start > 0 {
+            out.push(Segment::Text(&rest[..start]));
+        }
+        out.push(Segment::Picture(PictureRef::parse(&after[..end])));
+        rest = &after[end + PICTURE_END.len_utf8()..];
+    }
+    if !rest.is_empty() {
+        out.push(Segment::Text(rest));
+    }
+    out
+}
+
+/// Does expanded text hold a picture?
+pub fn has_pictures(text: &str) -> bool {
+    text.contains(PICTURE_START)
+}
+
+/// Expanded text with the pictures taken out, for text-only outputs (the inventory file, the
+/// info window).
+pub fn strip_pictures(text: &str) -> String {
+    let joined: String = segments(text)
+        .into_iter()
+        .filter_map(|s| match s {
+            Segment::Text(t) => Some(t),
+            Segment::Picture(_) => None,
+        })
+        .collect();
+    joined.trim().to_string()
+}
 
 /// Anything that can look up token values.
 pub trait Source {
@@ -129,6 +231,13 @@ pub fn expand(template: &str, src: &mut dyn Source) -> String {
         match p {
             Piece::Text(t) => out.push_str(t),
             Piece::Literal(c) => out.push(c),
+            Piece::Token(t) if t.starts_with("picture:") => {
+                // A picture is content, so a line with only a picture isn't "empty".
+                any_value = true;
+                out.push(PICTURE_START);
+                out.push_str(&t["picture:".len()..]);
+                out.push(PICTURE_END);
+            }
             Piece::Token(t) => {
                 any_token = true;
                 match src.get(t) {
@@ -213,6 +322,36 @@ mod tests {
             ]),
             vec![],
         )
+    }
+
+    #[test]
+    fn pictures() {
+        let mut s = src();
+        let text = expand(
+            r"{picture:C:\logo.png|width=120|transparent} {ComputerName}",
+            &mut s,
+        );
+        // Pictures aren't looked up in the source.
+        assert_eq!(s.1, ["ComputerName"]);
+        assert_eq!(
+            segments(&text),
+            [
+                Segment::Picture(PictureRef {
+                    path: r"C:\logo.png".into(),
+                    width: 120.0,
+                    transparent: true,
+                }),
+                Segment::Text(" PC1"),
+            ]
+        );
+        assert_eq!(strip_pictures(&text), "PC1");
+        // A line with a picture and an empty field isn't hidden.
+        assert!(has_pictures(&expand("{picture:a.png}{Empty}", &mut src())));
+        assert_eq!(PictureRef::parse("a.png|width=x").width, 0.0);
+        assert_eq!(
+            PictureRef::parse("a.png| WIDTH = 50 ").to_arg(),
+            "a.png|width=50"
+        );
     }
 
     #[test]

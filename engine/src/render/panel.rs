@@ -13,10 +13,14 @@
 //! for gaps. Both are converted to real pixels using the monitor's DPI, so the panel looks the
 //! same size on a 4K laptop and a 1080p monitor.
 
+use super::pictures::Pictures;
 use super::text::Text;
 use super::{Gfx, InfoBlock, Rgba, RowKind, Target, to_d2d_color, to_d2d_rect};
 use crate::config::{self, Config, HAlign};
 use crate::layout::{self, RectF};
+use crate::template;
+use std::cell::Cell;
+use std::rc::Rc;
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ROUNDED_RECT,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1RenderTarget, ID2D1SolidColorBrush,
@@ -149,7 +153,14 @@ impl Gfx {
         let spacing = Spacing::new(cfg, target);
 
         // Pass 1: lay out.
-        let (blocks, label_column) = self.lay_out_blocks(cfg, info, &spacing)?;
+        let pictures = Pictures {
+            canvas,
+            base_dir: cfg.base_dir.as_deref(),
+            scale: spacing.scale,
+            max_width: spacing.max_width,
+            hidden: Rc::new(Cell::new(false)),
+        };
+        let (blocks, label_column) = self.lay_out_blocks(cfg, info, &spacing, &pictures)?;
         if blocks.is_empty() {
             return Ok(());
         }
@@ -169,7 +180,17 @@ impl Gfx {
 
         // Pass 3: draw.
         // SAFETY: see the function's safety note.
-        unsafe { draw_blocks(canvas, cfg, &blocks, label_column, panel, &spacing) }
+        unsafe {
+            draw_blocks(
+                canvas,
+                cfg,
+                &blocks,
+                label_column,
+                panel,
+                &spacing,
+                &pictures.hidden,
+            )
+        }
     }
 
     /// Pass 1. Returns the blocks and the width of the label column (0 if no row has a
@@ -179,6 +200,7 @@ impl Gfx {
         cfg: &Config,
         info: &InfoBlock,
         spacing: &Spacing,
+        pictures: &Pictures,
     ) -> Result<(Vec<Block>, f32)> {
         let max_width = spacing.max_width;
         let mut blocks = Vec::new();
@@ -194,13 +216,13 @@ impl Gfx {
             let format = self.text_format(&cfg.font, size, true, false)?;
             let title_color = config::parse_color(&cfg.title_color, WHITE);
             blocks.push(Block::Title(Piece::new(
-                self.text(&info.title, &format, max_width, false)?,
+                self.rich_text(&info.title, &format, max_width, false, pictures)?,
                 title_color,
             )));
         }
 
         let styles = self.row_styles(cfg, info, spacing)?;
-        let label_column = self.label_column_width(info, &styles, max_width)?;
+        let label_column = self.label_column_width(info, &styles, max_width, pictures)?;
         let value_max = if label_column > 0.0 {
             (max_width - label_column - spacing.gap).max(20.0)
         } else {
@@ -209,29 +231,40 @@ impl Gfx {
 
         // `zip` walks two lists side by side, like Python's `zip`.
         for (row, style) in info.rows.iter().zip(&styles) {
+            // A row with no label and only pictures starts at the left edge, like BgInfo's
+            // pictures on a line of their own, instead of in the value column.
+            let picture_only = row.label.is_empty()
+                && template::has_pictures(&row.value)
+                && template::strip_pictures(&row.value).is_empty();
             let block = match row.kind {
                 RowKind::Separator => Block::Separator {
                     height: small_gap,
                     color: style.label_color,
                 },
                 RowKind::Spacer => Block::Spacer { height: small_gap },
-                RowKind::Line if style.align == HAlign::Left => {
+                RowKind::Line if style.align == HAlign::Left && !picture_only => {
                     let label = if row.label.is_empty() {
                         None
                     } else {
-                        let text = self.text(
+                        let text = self.rich_text(
                             &row.label,
                             &style.label_format,
                             label_column.max(1.0),
                             false,
+                            pictures,
                         )?;
                         Some(Piece::new(text, style.label_color))
                     };
                     let mut values = Vec::new();
                     let mut height = 0.0;
                     for line in row.value.split('\n') {
-                        let text =
-                            self.text(line, &style.value_format, value_max, style.underline)?;
+                        let text = self.rich_text(
+                            line,
+                            &style.value_format,
+                            value_max,
+                            style.underline,
+                            pictures,
+                        )?;
                         height += text.height + spacing.line_gap;
                         values.push(Piece::new(text, style.value_color));
                     }
@@ -247,18 +280,24 @@ impl Gfx {
                     for (i, line) in row.value.split('\n').enumerate() {
                         // Only the first line of a value gets the label.
                         let label = if i == 0 && !row.label.is_empty() {
-                            let text =
-                                self.text(&row.label, &style.label_format, max_width * 0.5, false)?;
+                            let text = self.rich_text(
+                                &row.label,
+                                &style.label_format,
+                                max_width * 0.5,
+                                false,
+                                pictures,
+                            )?;
                             Some(Piece::new(text, style.label_color))
                         } else {
                             None
                         };
                         let label_width = label_width_with_gap(&label, spacing);
-                        let text = self.text(
+                        let text = self.rich_text(
                             line,
                             &style.value_format,
                             (max_width - label_width).max(20.0),
                             style.underline,
+                            pictures,
                         )?;
                         height += text.height + spacing.line_gap;
                         lines.push((label, Piece::new(text, style.value_color)));
@@ -324,12 +363,13 @@ impl Gfx {
         info: &InfoBlock,
         styles: &[RowStyle],
         max_width: f32,
+        pictures: &Pictures,
     ) -> Result<f32> {
         let mut widest: f32 = 0.0;
         for (row, style) in info.rows.iter().zip(styles) {
             if row.kind == RowKind::Line && style.align == HAlign::Left && !row.label.is_empty() {
                 widest = widest.max(
-                    self.text(&row.label, &style.label_format, max_width, false)?
+                    self.rich_text(&row.label, &style.label_format, max_width, false, pictures)?
                         .width,
                 );
             }
@@ -400,6 +440,7 @@ unsafe fn draw_blocks(
     label_column: f32,
     panel: RectF,
     spacing: &Spacing,
+    pictures_hidden: &Cell<bool>,
 ) -> Result<()> {
     // SAFETY: Direct2D drawing calls between BeginDraw and EndDraw (see the safety note).
     unsafe {
@@ -426,6 +467,7 @@ unsafe fn draw_blocks(
             canvas,
             shadow: shadow.as_ref(),
             offset: spacing.scale.max(1.0),
+            pictures_hidden,
         };
 
         let left = panel.x + spacing.padding;
@@ -510,6 +552,8 @@ struct TextPen<'a> {
     shadow: Option<&'a ID2D1SolidColorBrush>,
     /// How far the shadow sits right and down from the text.
     offset: f32,
+    /// Turned on while drawing the shadow, so pictures in the text aren't drawn twice.
+    pictures_hidden: &'a Cell<bool>,
 }
 
 impl TextPen<'_> {
@@ -521,8 +565,10 @@ impl TextPen<'_> {
                     X: x + self.offset,
                     Y: y + self.offset,
                 };
+                self.pictures_hidden.set(true);
                 self.canvas
                     .DrawTextLayout(at, &piece.layout, shadow, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                self.pictures_hidden.set(false);
             }
             let brush = self
                 .canvas
