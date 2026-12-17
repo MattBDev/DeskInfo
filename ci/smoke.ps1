@@ -133,10 +133,15 @@ $lines = if (Test-Path $csv) { @(Get-Content $csv) } else { @() }
 Check 'CSV export append' ($lines.Count -eq 3 -and $lines[0] -like 'Timestamp,ComputerName,*') "$($lines.Count) lines"
 if (Test-Path $csv) { Copy-Item $csv $Out }
 
-# ---- real run on the runner's desktop
-$r = Run ''
+# ---- real run on the runner's desktop. A BgInfo logon line first (a .bgi named on its own,
+# /timer:0 /nolicprompt), then the default profile, which the screenshot below shows.
+$r = Run "`"$PSScriptRoot\..\samples\00-default.bgi`" /timer:0 /nolicprompt"
+Check 'BgInfo command line' ($r.Code -eq 0) "exit $($r.Code) $($r.Text)"
+$r = Run '/timer:0'
 $rendered = @(Get-ChildItem "$env:LOCALAPPDATA\DeskInfo\rendered\*.png" -ErrorAction SilentlyContinue)
 Check 'apply to desktop' ($r.Code -eq 0 -and $rendered.Count -ge 1) "$($rendered.Count) monitor image(s)"
+$r = Run '/taskbar'
+Check 'unsupported BgInfo switch refused' ($r.Code -eq 2) "exit $($r.Code)"
 $rendered | Copy-Item -Destination $Out -ErrorAction SilentlyContinue
 try {
     Add-Type -AssemblyName System.Windows.Forms
@@ -169,7 +174,8 @@ if (-not $w.HasExited) {
     $priv = [math]::Round($w.PrivateMemorySize64 / 1KB)
     $ws = [math]::Round($w.WorkingSet64 / 1KB)
     $mods = @($w.Modules | ForEach-Object { $_.ModuleName.ToLower() })
-    $heavy = @($mods | Where-Object { $_ -in 'd2d1.dll', 'dwrite.dll', 'windowscodecs.dll', 'ole32.dll', 'oleaut32.dll', 'shell32.dll', 'wbemprox.dll', 'fastprox.dll' })
+    # The settings window (DeskInfo.dll, .NET and WinUI) sits in the same folder, but must not load here.
+    $heavy = @($mods | Where-Object { $_ -in 'd2d1.dll', 'dwrite.dll', 'windowscodecs.dll', 'ole32.dll', 'oleaut32.dll', 'shell32.dll', 'wbemprox.dll', 'fastprox.dll', 'deskinfo.dll', 'coremessagingxp.dll', 'dwritecore.dll', 'mrm.dll' -or $_ -like 'microsoft.*' })
     $cpu = [math]::Round($w.TotalProcessorTime.TotalSeconds, 2)
     Start-Sleep -Seconds 10
     $w.Refresh()
@@ -183,7 +189,7 @@ if (-not $w.HasExited) {
     } else {
         Check 'watch: private memory under 1.5 MB' ($priv -lt 1536) "$priv KB"
     }
-    Check 'watch: no drawing/WMI/shell DLLs loaded' ($heavy.Count -eq 0) ($heavy -join ', ')
+    Check 'watch: no drawing/WMI/shell/settings-window DLLs loaded' ($heavy.Count -eq 0) ($heavy -join ', ')
     Check 'watch: first redraw ran in a child' (($newLog -match 'Redraw: manual').Count -ge 1 -and -not ($newLog -match 'Render failed')) (($newLog | Select-Object -Last 3) -join '<br>')
     Check 'watch: idle CPU over 10 s' ($idleCpu -lt 0.05) "$idleCpu s"
     $summary.Add("| ℹ️ | watch: modules | $($mods -join ', ') |")

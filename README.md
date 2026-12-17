@@ -17,28 +17,48 @@ about 2 seconds after your monitors change. It also:
 - scales the text for each monitor, so it's the same size on a 4K laptop and a 1080p monitor;
 - keeps the text clear of the taskbar;
 - updates when your IP address changes (Wi-Fi to Ethernet, VPN);
-- is small: about 550 KB, and the always-running part uses about 1.4 MB of memory and no CPU
-  while idle (details in [docs/NOTES.md](docs/NOTES.md)).
+- is one program that starts like BgInfo: double-click `DeskInfo.exe` and its settings window
+  opens with BgInfo's 10-second countdown; `DeskInfo.exe /timer:0` just draws. BgInfo's
+  command lines work unchanged (see [below](#replacing-bginfo-in-a-script));
+- is one file, about 4.5 MB, like `Bginfo.exe`. The settings window is packed inside it and
+  uses the Windows App Runtime that Windows 11 PCs already have;
+- is light: the always-running part uses about 1.5 MB of memory and no CPU while idle. The
+  settings window's code is only unpacked and loaded while the window is open (details in
+  [docs/NOTES.md](docs/NOTES.md)).
 
 ## Install
 
-1. Download `DeskInfo-win-x64.zip` (or `-arm64`) from the
-   [releases](https://github.com/MattBDev/DeskInfo/releases) and extract it somewhere permanent,
-   for example `%LOCALAPPDATA%\Programs\DeskInfo\`.
+1. Download `DeskInfo-win-x64.exe` (or `-arm64`) from the
+   [releases](https://github.com/MattBDev/DeskInfo/releases), rename it `DeskInfo.exe` if you
+   like, and put it somewhere permanent, for example `%LOCALAPPDATA%\Programs\DeskInfo\` or
+   next to your BgInfo files.
 2. If BgInfo was running, remove it from Startup and set your real wallpaper again.
-3. Open `Settings\DeskInfoSettings.exe`, choose what to show, then on the **Behavior** page turn
-   on **Draw the info when I sign in** and **Keep it up to date**.
+3. Double-click `DeskInfo.exe`. As with BgInfo, the settings window opens and counts down from
+   10: if you leave it alone, DeskInfo draws and closes. Click anywhere to stop the countdown,
+   choose what to show, then on the **Behavior** page turn on **Draw the info when I sign in**
+   and **Keep it up to date**. (Later, `DeskInfo.exe --settings` or the tray icon's
+   **Settings…** opens the window with no countdown.)
 
-Nothing else needs installing, and no administrator rights are needed.
+That one file is all of DeskInfo. Nothing else needs installing, and no administrator rights are
+needed.
+
+**The settings window** needs Windows 11 and the Windows App Runtime 2.7 or later, which
+Windows installs for Store apps, so most PCs already have it. If a PC doesn't, everything else
+still works: a double-click draws straight away (no countdown), `--settings` opens the config
+file in Notepad, the log says what's missing, and
+[Microsoft's installer](https://aka.ms/windowsappsdk) adds it. The first time a window opens,
+DeskInfo unpacks it into `%LOCALAPPDATA%\DeskInfo\ui\` (about 15 MB); drawing and the
+watcher never do.
 
 Windows may warn the first time you run it, because the files aren't code-signed. Choose
 **More info → Run anyway**.
 
-## Using the settings app
+## Using the settings window
 
-- **Content**: the title and the lines. Click **All fields** to see everything you can show, or
-  search for a field while editing a line. **Add picture** puts a logo in the panel; pictures
-  can also go inside a line of text.
+- **Content**: the title and the lines, edited like a document: each line is a label, Tab,
+  then its value. The toolbar sets the font, size, bold, italic, underline, colour, bullets and
+  alignment of any word, and inserts fields (**Insert field** searches them), pictures and
+  separators. Pictures can be resized and can sit inside a line of text.
 - **Appearance**, **Layout**, **Background**: fonts, colours, position, and what goes behind
   the text.
 - **Behavior**: start at sign-in, the tray icon, timed refresh, and the inventory export.
@@ -58,15 +78,33 @@ back:
 DeskInfo.exe --uninstall
 ```
 
+### Replacing BgInfo in a script
+
+DeskInfo understands BgInfo's command line: a `.bgi` file named on its own, `/timer:N`,
+`/popup`, `/silent`, `/log:<file>`, `/nolicprompt` and `/accepteula`. So a logon script only
+needs the exe's path changed:
+
+```bat
+@echo off
+CALL "C:\DeskInfo\DeskInfo.exe" "C:\BGInfo\default.bgi" /timer:0 /nolicprompt
+```
+
+draws `default.bgi` with no window and exits, as `Bginfo64.exe` did. The `.bgi` file is read
+as it is, never changed. Without `/timer:0` the settings window opens with the countdown, as
+BgInfo's dialog does. `/taskbar`, `/all` and `/rtf` aren't supported; DeskInfo exits with an
+error rather than doing something else. The full mapping is in
+[docs/commands.md](docs/commands.md#bginfos-command-line).
+
 All commands are listed in [docs/commands.md](docs/commands.md). All settings, and how BgInfo
 features map to DeskInfo, are in [docs/configuration.md](docs/configuration.md).
 
 ## FAQ
 
-**I double-clicked DeskInfo.exe, the wallpaper changed, and then it disappeared. Is that right?**
-Yes. Run on its own, it draws the info once and exits, like BgInfo. The wallpaper stays. To keep
+**I double-clicked DeskInfo.exe, the window counted down, the wallpaper changed, and then it disappeared. Is that right?**
+Yes. Run on its own, it shows its settings for 10 seconds, then draws the info once and exits,
+like BgInfo. The wallpaper stays. Click in the window to stop the countdown. To keep
 it up to date when you dock, undock or change networks, turn on **Keep it up to date** on the
-settings app's **Behavior** page (or run `DeskInfo.exe --install --watch`). Then one
+settings window's **Behavior** page (or run `DeskInfo.exe --install --watch`). Then one
 `DeskInfo.exe` stays running, using about 1.4 MB of memory, and a second one appears for a
 moment each time it redraws.
 
@@ -84,7 +122,8 @@ No, only the desktop wallpaper.
 Look in `%LOCALAPPDATA%\DeskInfo\deskinfo.log`. Every redraw and error is logged there.
 
 **Can I use my BgInfo `.bgi` file?**
-Yes. In the settings app, click **Open…** and choose it. It's converted (your `.bgi` isn't
+Yes. On the command line it works as it did with BgInfo: `DeskInfo.exe file.bgi /timer:0`.
+In the settings window, click **Open…** and choose it. It's converted (your `.bgi` isn't
 changed) and saved as a DeskInfo profile, with any pictures it holds saved next to it. Details are in
 [docs/configuration.md](docs/configuration.md#using-your-bginfo-bgi-files).
 
@@ -93,51 +132,58 @@ Yes. Put `config.json` next to `DeskInfo.exe`, and every PC running that copy us
 
 ## Building from source
 
-You need [Rust](https://rustup.rs) (stable, 1.95 or newer) with the MSVC toolchain, on Windows:
+You need, on Windows:
+
+- [Rust](https://rustup.rs) (stable, 1.95 or newer) with the MSVC toolchain, for the engine.
+- The [.NET 10 SDK](https://dotnet.microsoft.com/download), for the settings window. Its Native
+  AOT compile also needs Visual Studio's "Desktop development with C++" workload.
+
+One command builds the whole app into `dist\DeskInfo\DeskInfo.exe`, the single file:
 
 ```bat
-cd engine
-cargo build --release
-cd ..\settings
-cargo build --release
+cd settings
+dotnet publish -c Release -r win-x64 -o ..\dist\DeskInfo
 ```
+
+It compiles the settings window to `DeskInfo.dll`, then runs `cargo build` for `DeskInfo.exe`,
+which packs the DLL and its XAML files inside. How the two fit together is in
+[docs/guide/09-one-program.md](docs/guide/09-one-program.md). (If the link step fails with
+"'vswhere.exe' is not recognized", add `%ProgramFiles(x86)%\Microsoft Visual Studio\Installer`
+to `PATH`, or build from a Developer PowerShell.)
 
 ### Running it from source
 
-DeskInfo is two programs. Build both once (above), then:
+After the publish above, `dist\DeskInfo\DeskInfo.exe` is the real app: no flags opens the
+window with BgInfo's countdown, `--settings` opens it without, `/timer:0` draws once, `--watch`
+stays running.
 
-| Program | What it is | Run it from the repo root |
-|---|---|---|
-| **DeskInfo** (the normal app) | Draws the info on your wallpaper | `engine\target\release\DeskInfo.exe` |
-| **DeskInfo Settings** | The window where you choose what to show | `settings\target\release\DeskInfoSettings.exe` |
-
-Or without building a release first:
+While working on one half, there are quicker loops:
 
 ```bat
-:: the normal app: draw once and exit (add --watch to stay running and redraw on dock/undock)
+:: the engine on its own: draw once and exit (add --watch to stay running and redraw on dock/undock)
 cd engine
 cargo run -- --watch
 
-:: the settings app
+:: the settings window on its own (a Debug build, quick to rebuild)
 cd settings
-cargo run
+winapp run
+:: or: dotnet run
 ```
 
 `cargo run -- <flags>` passes the flags to DeskInfo; the full list is in
 [docs/commands.md](docs/commands.md). Use `--preview --out test.png` to draw to a file without
-touching your real wallpaper.
+touching your real wallpaper. This engine-only exe has no window packed in, so its `--settings`
+opens Notepad and no flags draws straight away.
 
-The settings app runs `DeskInfo.exe` for the preview and for **Save and apply**. It looks in its
-own folder, then the one above it (the zip layout). In a source checkout the two exes are in
-different `target` folders, so copy `engine\target\release\DeskInfo.exe` into
-`settings\target\release\` before using those. Likewise `DeskInfo.exe --settings` only works from the
-zip layout, where `Settings\DeskInfoSettings.exe` sits next to `DeskInfo.exe`.
+The Debug build of the settings window is a normal .NET program with only the windows. It runs
+the engine for the preview and for **Save and apply** from a source checkout's
+`engine\target\debug` or `engine\target\release`, so build the engine once with `cargo build`.
+If it can't find it, the preview says so and how to build it. Both commands open your real
+profile; to try changes on a copy, pass one after `--`, e.g.
+`winapp run . -- --config %TEMP%\test.json`. It uses the installed Windows App Runtime too.
+Close the window before rebuilding: Windows won't let the build overwrite a running exe.
 
-Don't use `winapp run` for the settings app; see [docs/NOTES.md](docs/NOTES.md) for why.
-
-The settings build downloads the Windows App Runtime from NuGet and puts it next to
-`DeskInfoSettings.exe`. To package it, copy the exe and those runtime files from
-`settings\target\release` into a `Settings` folder next to `DeskInfo.exe`. CI does this in
+CI builds and tests both architectures in
 [`.github/workflows/build.yml`](.github/workflows/build.yml). Design notes and memory
 measurements are in [docs/NOTES.md](docs/NOTES.md).
 

@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Window
+    x:Class="DeskInfoSettings.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:DeskInfoSettings"
+    Title="DeskInfo Settings">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TitleBar x:Name="AppTitleBar" Title="DeskInfo Settings" Subtitle="{x:Bind Subtitle}">
+            <TitleBar.IconSource>
+                <ImageIconSource ImageSource="Assets/AppIcon.ico" />
+            </TitleBar.IconSource>
+        </TitleBar>
+
+        <NavigationView
+            x:Name="Nav"
+            Grid.Row="1"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            OpenPaneLength="220"
+            CompactModeThresholdWidth="700"
+            ExpandedModeThresholdWidth="1100"
+            SelectionChanged="OnNavigate">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Content" Tag="content" AutomationProperties.AutomationId="NavContent">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A5;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Appearance" Tag="appearance" AutomationProperties.AutomationId="NavAppearance">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE790;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Layout" Tag="layout" AutomationProperties.AutomationId="NavLayout">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A1;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Background" Tag="background" AutomationProperties.AutomationId="NavBackground">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xEB9F;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Behavior" Tag="behavior" AutomationProperties.AutomationId="NavBehavior">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE7E8;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Page title on the left; file commands on the right (they overflow, never clip). -->
+                <Grid x:Name="Header" Padding="32,12,16,4" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        x:Name="PageTitle"
+                        VerticalAlignment="Center"
+                        Style="{StaticResource TitleTextBlockStyle}"
+                        Text="Content" />
+                    <CommandBar
+                        Grid.Column="1"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Background="Transparent"
+                        DefaultLabelPosition="Right"
+                        IsDynamicOverflowEnabled="True"
+                        AutomationProperties.AutomationId="FileCommands">
+                        <AppBarToggleButton x:Name="PreviewToggle" Label="Preview" IsChecked="True" Click="OnTogglePreview" AutomationProperties.AutomationId="TogglePreview" ToolTipService.ToolTip="Show or hide the preview">
+                            <AppBarToggleButton.Icon><FontIcon Glyph="&#xE7B3;" /></AppBarToggleButton.Icon>
+                        </AppBarToggleButton>
+                        <AppBarSeparator />
+                        <AppBarButton Label="Open" Click="OnOpen" AutomationProperties.AutomationId="Open" ToolTipService.ToolTip="Open a DeskInfo profile or a BgInfo .bgi file (Ctrl+O)">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE8E5;" /></AppBarButton.Icon>
+                            <AppBarButton.KeyboardAccelerators><KeyboardAccelerator Modifiers="Control" Key="O" /></AppBarButton.KeyboardAccelerators>
+                        </AppBarButton>
+                        <AppBarButton Label="Save" Click="OnSave" AutomationProperties.AutomationId="Save" ToolTipService.ToolTip="Save (Ctrl+S)">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE74E;" /></AppBarButton.Icon>
+                            <AppBarButton.KeyboardAccelerators><KeyboardAccelerator Modifiers="Control" Key="S" /></AppBarButton.KeyboardAccelerators>
+                        </AppBarButton>
+                        <AppBarButton Label="Save as" Click="OnSaveAs" AutomationProperties.AutomationId="SaveAs" ToolTipService.ToolTip="Save as a new profile (Ctrl+Shift+S)">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE792;" /></AppBarButton.Icon>
+                            <AppBarButton.KeyboardAccelerators><KeyboardAccelerator Modifiers="Control,Shift" Key="S" /></AppBarButton.KeyboardAccelerators>
+                        </AppBarButton>
+                        <AppBarSeparator />
+                        <AppBarElementContainer VerticalAlignment="Center">
+                            <Button
+                                Margin="4,0,0,0"
+                                Click="OnApply"
+                                Style="{StaticResource AccentButtonStyle}"
+                                AutomationProperties.AutomationId="Apply"
+                                AutomationProperties.Name="Save and apply"
+                                ToolTipService.ToolTip="Save, then draw it on the desktop now (F5)">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon FontSize="14" Glyph="&#xE7F4;" />
+                                    <TextBlock Text="Save and apply" />
+                                </StackPanel>
+                                <Button.KeyboardAccelerators><KeyboardAccelerator Key="F5" /></Button.KeyboardAccelerators>
+                            </Button>
+                        </AppBarElementContainer>
+                    </CommandBar>
+                </Grid>
+
+                <ProgressBar
+                    Grid.Row="1"
+                    Margin="32,0,24,0"
+                    IsIndeterminate="True"
+                    Visibility="{x:Bind local:MainWindow.ShowIf(Vm.Busy), Mode=OneWay}" />
+
+                <StackPanel Grid.Row="2">
+                    <!-- BgInfo's countdown (DeskInfo.exe with no command): see MainWindow.Countdown. -->
+                    <InfoBar
+                        x:Name="CountdownBar"
+                        Margin="32,4,24,4"
+                        IsClosable="False"
+                        Severity="Informational"
+                        Message="If you don't touch this window, DeskInfo draws this profile on your desktop and closes, like BgInfo. Click anywhere or press a key to stay."
+                        AutomationProperties.AutomationId="Countdown" />
+                    <InfoBar
+                        Margin="32,4,24,8"
+                        IsOpen="{x:Bind Vm.StatusOpen, Mode=TwoWay}"
+                        Message="{x:Bind Vm.StatusMessage, Mode=OneWay}"
+                        Severity="{x:Bind Vm.StatusSeverity, Mode=OneWay}"
+                        Title="{x:Bind Vm.StatusTitle, Mode=OneWay}"
+                        AutomationProperties.AutomationId="Status" />
+                </StackPanel>
+
+                <!-- The page, and the preview: beside it when wide, above it when narrow (see OnRootSizeChanged). -->
+                <Grid x:Name="Body" Grid.Row="3" ColumnSpacing="24" RowSpacing="12" Padding="32,4,24,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition x:Name="PreviewColumn" Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition x:Name="PreviewRow" Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <ScrollViewer x:Name="PageScroller" Grid.Row="1" Padding="0,0,8,0" VerticalScrollBarVisibility="Auto">
+                        <ContentPresenter x:Name="PageHost" HorizontalAlignment="Stretch" />
+                    </ScrollViewer>
+
+                    <Border
+                        x:Name="PreviewPane"
+                        Margin="0,0,0,24"
+                        Padding="16"
+                        VerticalAlignment="Top"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                        <Grid RowSpacing="10">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Preview" />
+                                    <TextBlock
+                                        x:Name="PreviewCaption"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="Your primary monitor, drawn by DeskInfo with these settings" />
+                                </StackPanel>
+                                <ProgressRing
+                                    x:Name="PreviewBusy"
+                                    Width="18"
+                                    Height="18"
+                                    HorizontalAlignment="Right"
+                                    IsActive="False" />
+                            </Grid>
+                            <Border Grid.Row="1" CornerRadius="4" Background="{ThemeResource ControlAltFillColorTertiaryBrush}" MinHeight="120">
+                                <Image
+                                    x:Name="PreviewImage"
+                                    Stretch="Uniform"
+                                    AutomationProperties.AutomationId="PreviewImage"
+                                    AutomationProperties.Name="Preview of the desktop" />
+                            </Border>
+                            <TextBlock
+                                x:Name="PreviewError"
+                                Grid.Row="2"
+                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                TextWrapping="Wrap"
+                                Visibility="Collapsed" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+        </NavigationView>
+    </Grid>
+</Window>

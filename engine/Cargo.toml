@@ -59,6 +59,9 @@ windows = { version = "0.62", features = [
 
 [build-dependencies]
 embed-manifest = "1.5"
+# Packs the settings window's files into the exe (build.rs); the program unpacks them with the
+# same crate.
+miniz_oxide = "0.8"
 
 [profile.release]
 opt-level = "s"

@@ -306,11 +306,21 @@ impl Paths {
             .join("Windows")
             .join("Themes")
     }
-    /// The folder DeskInfo.exe is in.
+    /// The DeskInfo.exe the user runs. That's this process's exe, except in the copy that shows
+    /// the settings window from the packed files (`unpack.rs`), which is told the original's path
+    /// in `DESKINFO_EXE`: "start at logon" must point at the original, not at the copy.
+    pub fn program() -> PathBuf {
+        std::env::var_os("DESKINFO_EXE")
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+            .or_else(|| std::env::current_exe().ok())
+            .unwrap_or_default()
+    }
+    /// The folder of [`Paths::program`], where a portable `config.json` would be.
     pub fn exe_dir() -> PathBuf {
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(Path::to_path_buf))
+        Self::program()
+            .parent()
+            .map(Path::to_path_buf)
             .unwrap_or_default()
     }
     /// The config file to use when none is given: `config.json` next to the exe if there is one
@@ -322,12 +332,6 @@ impl Paths {
         } else {
             Self::app_data().join("config.json")
         }
-    }
-    /// The settings app, installed in a `Settings` folder next to DeskInfo.exe.
-    pub fn settings_app() -> PathBuf {
-        Self::exe_dir()
-            .join("Settings")
-            .join("DeskInfoSettings.exe")
     }
 }
 

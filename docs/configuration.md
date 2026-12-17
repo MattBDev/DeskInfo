@@ -1,6 +1,6 @@
 # Configuration reference
 
-The settings app edits all of this for you. This page is for editing `config.json` by hand or
+The settings window edits all of this for you. This page is for editing `config.json` by hand or
 pushing a config to many PCs.
 
 ## Where the config lives
@@ -60,7 +60,7 @@ Each entry in `lines` has:
 | `value` | Text with `{Fields}`, e.g. `"{OS} {OSVersion}"` |
 | `type` | `Line` (default), `Separator` (a horizontal rule) or `Spacer` (a blank gap) |
 | `maxValues` | Show at most this many values of a multi-value field (IPs, disks...). `0` = all |
-| `style` | Optional per-line overrides: `font`, `fontSize`, `bold`, `italic`, `underline`, `color`, `labelColor`, `align` (`Left`, `Center`, `Right`) |
+| `style` | Optional per-line overrides: `font`, `fontSize`, `bold`, `italic`, `underline`, `color`, `labelColor`, `align` (`Left`, `Center`, `Right`), `bullet` (`true` puts a • before the line) |
 
 ## Fields
 
@@ -78,7 +78,23 @@ Each entry in `lines` has:
 | `{script:C:\path\script.ps1}` | Output of a `.ps1`, `.vbs`, `.js`, `.cmd` or `.bat` script (10 s limit) |
 | `{picture:logo.png\|width=120\|transparent}` | A picture: see [Pictures](#pictures) |
 
-`{{` and `}}` give a literal brace. A field DeskInfo doesn't know stays visible as `{Name}`, so
+`{{` and `}}` give a literal brace.
+
+### Formatting part of a line
+
+`{style:...}` ... `{/style}` formats the text between them, in a label or a value. This is what
+the settings window's Content editor writes when you make a word bold or change its colour:
+
+```text
+{style:b}User{/style}                         bold
+{style:i|color=#FFFF0000}{OS}{/style}         italic and red
+{style:font=Consolas|size=12}{IPv4}{/style}   another font and size (points)
+{style:b=0}plain{/style}                      not bold, in a value that is bold
+```
+
+Options are separated by `|`: `b`, `i` and `u` (bold, italic, underline; `=0` turns one off),
+`font=`, `size=` and `color=#AARRGGBB`. Anything not given keeps the line's own look. Spans can
+cross fields, but not line breaks: a multi-line value is split into one span per line. A field DeskInfo doesn't know stays visible as `{Name}`, so
 typos are easy to spot.
 
 Network values are sorted so the adapter with a default gateway comes first. That's the one
@@ -87,7 +103,7 @@ carrying traffic, so on a dock it's usually the dock's Ethernet.
 ## Pictures
 
 A `{picture:...}` field draws a picture where it is: on a line of its own (a logo above the
-information, say), or inside a label or value, between words. In the settings app, use **Add
+information, say), or inside a label or value, between words. In the settings window, use **Add
 picture** on the Content page, or **Insert picture…** in a line's editor.
 
 ```text
@@ -99,7 +115,7 @@ picture** on the Content page, or **Insert picture…** in a line's editor.
 
 - **Where the file is:** a path without a drive is looked up in the **profile's folder**. Keep
   a profile and its pictures in one folder and they can be copied to another PC together. The
-  settings app stores a picture from that folder this way.
+  settings window stores a picture from that folder this way.
 - **Formats:** PNG, JPEG, BMP, GIF and TIFF always. WebP and HEIC need Windows' codec for them,
   which is built into Windows 11; on Windows 10 install "WebP Image Extensions" or "HEIF Image
   Extensions" from the Microsoft Store.
@@ -136,7 +152,7 @@ Where DeskInfo is not better:
   files are pixel pictures, and are converted.
 - A profile with pictures is a **folder** rather than one file. Relative paths keep it together.
 - **`--config file.bgi`** re-reads the whole `.bgi` on every run, as BgInfo does. Open it in the
-  settings app and save it as `.json` instead: that's the recommended way.
+  settings window and save it as `.json` instead: that's the recommended way.
 - **Memory between runs:** both programs draw the wallpaper and exit, so there's no difference.
 
 ## Coming from BgInfo
@@ -148,21 +164,23 @@ Where DeskInfo is not better:
 | Rich text editor, Insert Image | Per-line `style`, separators, spacers and [pictures](#pictures) |
 | Position, monitors, text width | 9 positions, all or primary monitor, `maxValues`, `textWidthLimit` |
 | Background: wallpaper, colour, image + fit | `background.mode` with Fill, Fit, Stretch, Center, Tile or Span |
-| Timer | `--watch` (event-driven) plus `refreshMinutes` |
+| Starting `Bginfo.exe` (dialog with a 10 s countdown) | The same: `DeskInfo.exe` opens the settings window with the countdown |
+| Command line: `file.bgi /timer:0 /silent /nolicprompt /popup /log:` | The same switches work ([commands.md](commands.md#bginfos-command-line)) |
+| Re-running on a schedule to stay current | `--watch` (event-driven) plus `refreshMinutes` |
 | Database | `export`: CSV or JSON, append or overwrite, network paths fine |
 | `.bgi` profiles | JSON profiles: **Open…** / **Save as…** in the app, `--config` on the command line. Your `.bgi` files can be read too: see below |
-| Popup window | Tray icon **Show info**, or `DeskInfo.exe --info` |
+| Popup window (`/popup`) | `/popup` works too; also the tray icon's **Show info**, or `DeskInfo.exe --info` |
 | Logon screen background | Not included |
 
 ### Using your BgInfo `.bgi` files
 
 DeskInfo can read BgInfo's `.bgi` files. It never changes them.
 
-- **In the settings app:** **Open…** and pick the `.bgi` file. It's converted, and a message
+- **In the settings window:** **Open…** and pick the `.bgi` file. It's converted, and a message
   lists anything to check. **Save** writes the result next to it as a `.json` file with the
   same name.
-- **On the command line:** `DeskInfo.exe --config C:\path\file.bgi` converts it each time it
-  runs. Anything that couldn't be converted is written to the log. Opening it in the settings
+- **On the command line:** `DeskInfo.exe C:\path\file.bgi /timer:0`, the same line BgInfo
+  takes, or `DeskInfo.exe --config C:\path\file.bgi`. It's converted each time it runs. Anything that couldn't be converted is written to the log. Opening it in the settings
   app and saving it as `.json` is the recommended way: the profile then loads faster and can be
   edited.
 
@@ -196,7 +214,7 @@ Not converted, with a note telling you what to do instead:
   draw. Add the picture again from a PNG, JPEG or WebP file.
 
 Imported pictures wait in `%LOCALAPPDATA%\DeskInfo\pictures`. When you save the profile, the
-settings app copies them next to it.
+settings window copies them next to it.
 
 Ignored because DeskInfo doesn't need them: BgInfo's desktop and bitmap settings, and "compensate
 for the taskbar" (DeskInfo always keeps the text clear of the taskbar). Every setting in a

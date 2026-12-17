@@ -1,7 +1,8 @@
 //! # The settings (`config.json`)
 //!
-//! This file defines what can go in `config.json`, and is shared by DeskInfo.exe and the
-//! settings app (which includes it with `#[path = ...]`), so both always agree on the format.
+//! This file defines what can go in `config.json`. The settings window (C#, `settings/`) reads
+//! and writes the same format with its own classes (`settings/Models/Config.cs`); keep the two in
+//! step when adding a setting.
 //!
 //! ## How JSON becomes a struct
 //! The `serde` library reads and writes JSON for us, much like Jackson or Gson in Java:
@@ -122,6 +123,9 @@ pub struct LineStyle {
     /// Left (label and value in columns), Center or Right.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align: Option<String>,
+    /// Put a bullet (•) in front of the line, like a bulleted paragraph in BgInfo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet: Option<bool>,
 }
 
 /// What goes behind the panel.

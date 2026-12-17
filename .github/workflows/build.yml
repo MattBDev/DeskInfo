@@ -11,9 +11,14 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+# DeskInfo is one file, DeskInfo.exe (Rust, engine/), like Bginfo.exe. The settings and info
+# windows (C#, settings/, compiled to DeskInfo.dll) are packed inside it and unpacked when one
+# opens; they use the Windows App Runtime installed on the PC. `dotnet publish` in settings/ builds
+# it (see docs/guide/09-one-program.md), so there is one job per architecture: check, build,
+# smoke-test, release.
 jobs:
-  engine:
-    name: Engine (${{ matrix.arch }})
+  build:
+    name: DeskInfo (${{ matrix.arch }})
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -23,14 +28,10 @@ jobs:
             target: x86_64-pc-windows-msvc
           - arch: arm64
             target: aarch64-pc-windows-msvc
-    defaults:
-      run:
-        working-directory: engine
     steps:
       # The repository uses SHA-256 object IDs, which actions/checkout can't fetch.
       - name: Checkout
         shell: bash
-        working-directory: .
         run: |
           git init -q --object-format=sha256 .
           git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
@@ -41,41 +42,55 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
           rustup target add ${{ matrix.target }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             engine/target
-          key: cargo-${{ matrix.target }}-${{ hashFiles('engine/Cargo.lock') }}
-      - name: Unit tests
+            ~/.nuget/packages
+          key: build-${{ matrix.target }}-${{ hashFiles('engine/Cargo.lock', 'settings/*.csproj') }}
+
+      # ---- checks (once, on x64)
+      - name: Engine unit tests
         if: matrix.arch == 'x64'
+        working-directory: engine
         run: cargo test --locked
-      - name: Lints
+      - name: Engine lints
         if: matrix.arch == 'x64'
+        working-directory: engine
         run: |
           cargo fmt --check
           cargo clippy --locked --target ${{ matrix.target }} -- -D warnings
-      - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Build memory reference
+      - name: Settings window build (warnings are errors)
         if: matrix.arch == 'x64'
-        run: cargo build --release --locked --target ${{ matrix.target }} --example floor
+        working-directory: settings
+        run: dotnet build -c Release -r win-x64 -warnaserror
+
+      # ---- the app: DeskInfo.dll (Native AOT) and its XAML, packed into DeskInfo.exe. One file:
+      # drawing runs on any Windows 10 1809+ PC; the windows need Windows 11 and the Windows App
+      # Runtime 2.x (installed on most PCs; see engine/src/runtime.rs).
+      - name: Publish
+        working-directory: settings
+        run: dotnet publish -c Release -r win-${{ matrix.arch }} -o ../pkg/DeskInfo
       - name: Size
         shell: pwsh
         run: |
-          $f = Get-Item target/${{ matrix.target }}/release/DeskInfo.exe
-          "Engine ${{ matrix.arch }}: **$([math]::Round($f.Length / 1KB)) KB**" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          $files = @(Get-ChildItem pkg/DeskInfo -Recurse -File)
+          if ($files.Count -ne 1) { throw "pkg/DeskInfo should hold only DeskInfo.exe: $($files.Name -join ', ')" }
+          "DeskInfo ${{ matrix.arch }}: DeskInfo.exe **$([math]::Round($files[0].Length / 1MB, 2)) MB**, the whole program" | Out-File -Append $env:GITHUB_STEP_SUMMARY
       - name: Import diagnostics
         if: matrix.arch == 'x64'
         shell: pwsh
-        working-directory: .
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
           $out = [System.Collections.Generic.List[string]]::new()
           $out.Add('### Import diagnostics'); $out.Add('```')
-          $out.AddRange([string[]](& $dumpbin /nologo /dependents engine/target/${{ matrix.target }}/release/DeskInfo.exe))
+          $out.AddRange([string[]](& $dumpbin /nologo /dependents pkg/DeskInfo/DeskInfo.exe))
           foreach ($d in 'wtsapi32', 'iphlpapi', 'advapi32', 'user32', 'sechost', 'rpcrt4', 'bcryptprimitives', 'kernelbase', 'gdi32full', 'msvcp_win') {
               $deps = (& $dumpbin /nologo /dependents "$env:windir\System32\$d.dll") -match '^\s+\S+\.dll\s*$' | ForEach-Object { $_.Trim() }
               $out.Add("$d.dll -> $($deps -join ', ')")
@@ -83,123 +98,43 @@ jobs:
           $out.Add('```')
           $out -join "`n" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           $out | ForEach-Object { Write-Host $_ }
+
+      # ---- smoke tests (x64 runners can't run arm64 code)
+      - name: Build memory reference
+        if: matrix.arch == 'x64'
+        working-directory: engine
+        run: cargo build --release --locked --target ${{ matrix.target }} --example floor
       - name: Smoke tests
         if: matrix.arch == 'x64'
         shell: pwsh
-        working-directory: .
-        run: ./ci/smoke.ps1 -Exe engine/target/${{ matrix.target }}/release/DeskInfo.exe -Floor engine/target/${{ matrix.target }}/release/examples/floor.exe -Out smoke
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.arch == 'x64'
-        with:
-          name: smoke-results
-          path: smoke
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        with:
-          name: engine-${{ matrix.arch }}
-          path: engine/target/${{ matrix.target }}/release/DeskInfo.exe
-
-  settings:
-    name: Settings app (${{ matrix.arch }})
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            target: x86_64-pc-windows-msvc
-          - arch: arm64
-            target: aarch64-pc-windows-msvc
-    defaults:
-      run:
-        working-directory: settings
-    steps:
-      - name: Checkout
-        shell: bash
-        working-directory: .
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
-          git fetch -q --depth 1 origin "${{ github.sha }}"
-          git checkout -q FETCH_HEAD
-      - name: Rust toolchain
-        run: |
-          rustup update stable --no-self-update
-          rustup default stable
-          rustup target add ${{ matrix.target }}
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            settings/target
-          key: settings-${{ matrix.target }}-${{ hashFiles('settings/Cargo.lock') }}
-      - name: Lints
+        run: ./ci/smoke.ps1 -Exe pkg/DeskInfo/DeskInfo.exe -Floor engine/target/${{ matrix.target }}/release/examples/floor.exe -Out smoke
+      # The windows use the installed Windows App Runtime, which a fresh runner doesn't have.
+      # Keep the version in step with Microsoft.WindowsAppSDK.Runtime in settings/DeskInfoSettings.csproj.
+      - name: Install the Windows App Runtime
         if: matrix.arch == 'x64'
-        run: |
-          cargo fmt --check
-          cargo clippy --locked --target ${{ matrix.target }} -- -D warnings
-      - name: Build (self-contained Windows App Runtime)
-        run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Collect
         shell: pwsh
         run: |
-          $src = "target/${{ matrix.target }}/release"
-          $dst = "../dist/Settings"
-          New-Item -ItemType Directory -Force $dst | Out-Null
-          $skipDirs = 'build', 'deps', 'examples', 'incremental', '.fingerprint'
-          Get-ChildItem $src | Where-Object {
-              if ($_.PSIsContainer) { $skipDirs -notcontains $_.Name }
-              else { $_.Extension -notin '.d', '.pdb', '.lock' -and $_.Name -ne '.cargo-lock' }
-          } | Copy-Item -Destination $dst -Recurse -Force
-          $size = (Get-ChildItem $dst -Recurse -File | Measure-Object Length -Sum).Sum
-          $exe = Get-Item "$dst/DeskInfoSettings.exe"
-          "Settings ${{ matrix.arch }}: exe **$([math]::Round($exe.Length / 1KB)) KB**, folder with runtime **$([math]::Round($size / 1MB, 1)) MB**" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: settings-${{ matrix.arch }}
-          path: dist/Settings
-
-  package:
-    name: Package (${{ matrix.arch }})
-    needs: [engine, settings]
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [x64, arm64]
-    steps:
-      - name: Checkout
-        shell: bash
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
-          git fetch -q --depth 1 origin "${{ github.sha }}"
-          git checkout -q FETCH_HEAD
-      - uses: actions/download-artifact@v4
-        with:
-          name: engine-${{ matrix.arch }}
-          path: pkg/DeskInfo
-      - uses: actions/download-artifact@v4
-        with:
-          name: settings-${{ matrix.arch }}
-          path: pkg/DeskInfo/Settings
-      - name: Zip
-        shell: pwsh
-        run: |
-          Copy-Item README.md pkg/DeskInfo/
-          Compress-Archive -Path pkg/DeskInfo/* -DestinationPath DeskInfo-win-${{ matrix.arch }}.zip
-          "Zip ${{ matrix.arch }}: **$([math]::Round((Get-Item DeskInfo-win-${{ matrix.arch }}.zip).Length / 1MB, 1)) MB**" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-      - name: Settings app smoke test
+          $installer = "$env:RUNNER_TEMP\windowsappruntimeinstall-x64.exe"
+          Invoke-WebRequest https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-x64.exe -OutFile $installer
+          & $installer --quiet; if ($LASTEXITCODE) { throw "The runtime installer exited with $LASTEXITCODE" }
+          Get-AppxPackage Microsoft.WindowsAppRuntime.2* | Select-Object Name, Version | Format-Table | Out-String | Write-Host
+      - name: Settings window smoke test
         if: matrix.arch == 'x64'
         shell: pwsh
         run: ./ci/settings-smoke.ps1 -Dir pkg/DeskInfo -Out settings-smoke
       - uses: actions/upload-artifact@v4
         if: always() && matrix.arch == 'x64'
         with:
-          name: settings-smoke
-          path: settings-smoke
+          name: smoke-results
+          path: |
+            smoke
+            settings-smoke
           if-no-files-found: ignore
+
+      # ---- package
+      - name: Name the download
+        shell: pwsh
+        run: Copy-Item pkg/DeskInfo/DeskInfo.exe DeskInfo-win-${{ matrix.arch }}.exe
       - uses: actions/upload-artifact@v4
         with:
           name: DeskInfo-win-${{ matrix.arch }}
@@ -212,4 +147,4 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "DeskInfo $GITHUB_REF_NAME" --generate-notes || true
-          gh release upload "$GITHUB_REF_NAME" "DeskInfo-win-${{ matrix.arch }}.zip" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" "DeskInfo-win-${{ matrix.arch }}.exe" --repo "$GITHUB_REPOSITORY" --clobber

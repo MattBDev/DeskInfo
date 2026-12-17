@@ -122,4 +122,4 @@ Or draw without touching the desktop:
 DeskInfo.exe --preview shots --size 1920x1080
 ```
 
-Next: [The settings app](06-settings-app.md).
+Next: [The settings window](06-settings-app.md).

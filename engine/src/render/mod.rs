@@ -138,8 +138,9 @@ pub fn build_info(cfg: &Config, source: &mut dyn crate::template::Source) -> Inf
     use crate::template::{expand, limit_values};
     let mut rows = Vec::new();
     for line in &cfg.lines {
-        // A label can hold pictures too: `expand` turns their tokens into picture marks.
-        let label = if line.label.contains("{picture:") {
+        // A label can hold pictures and styles too: `expand` turns their tokens into marks.
+        // Other text in a label stays as typed (a label isn't a template).
+        let label = if line.label.contains("{picture:") || line.label.contains("{style:") {
             expand(&line.label, source)
         } else {
             line.label.clone()

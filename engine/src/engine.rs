@@ -506,7 +506,7 @@ pub struct Options<'a> {
     pub preview_dir: Option<&'a Path>,
     /// Treat whatever is on screen now as the new original.
     pub recapture: bool,
-    /// Only draw this monitor (a number, or "primary"). Used by the settings app preview.
+    /// Only draw this monitor (a number, or "primary"). Used by the settings window preview.
     pub only: Option<&'a str>,
     /// Exact output file for a one-monitor preview.
     pub out_file: Option<&'a Path>,

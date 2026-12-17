@@ -11,19 +11,30 @@ use crate::cli::{Command, Invocation, PreviewArgs};
 use crate::config::Config;
 use crate::render::{InfoBlock, RowKind};
 use crate::win::{self, Paths, log};
-use crate::{engine, export, install, launch, sysinfo, watch};
+use crate::{engine, export, install, launch, sysinfo, unpack, watch};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Console::{
-    ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+    ATTACH_PARENT_PROCESS, AttachConsole, GetConsoleWindow, GetStdHandle, STD_OUTPUT_HANDLE,
 };
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW};
 
 const HELP: &str = r#"DeskInfo - system information on your wallpaper, done right for multi-monitor.
 
 Usage: DeskInfo.exe [command] [--config <file>]
+       DeskInfo.exe [<file>] [/timer:N] [/popup] [/silent] [/log:<file>]   (BgInfo's switches)
 
-  (no command)          Render once and exit (like BgInfo).
+  (no command)          Like Bginfo.exe: open the settings window and, if you don't touch it
+                        within 10 seconds, draw and exit. Clicking or typing stops the countdown.
+  /timer:N              Count down N seconds instead. /timer:0 draws at once with no window
+                        (what logon scripts use); 300 or more turns the countdown off.
+  <file>                A profile (.json or BgInfo .bgi), the same as --config <file>.
+  /popup                Show the current values in a window (same as --info).
+  /silent               Never show an error in a message box (it's still logged).
+  /log:<file>           Also write errors to this file; implies /silent.
+                        (/nolicprompt and /accepteula are accepted; /taskbar, /all and /rtf
+                        aren't supported.)
   --watch               Stay resident (one thread, no polling) and redraw when monitors are
                         docked/undocked, resolution/DPI changes, the IP changes, the session is
                         unlocked or resumed, the config is saved, or you pick a new wallpaper.
@@ -36,10 +47,11 @@ Usage: DeskInfo.exe [command] [--config <file>]
   --out <file.png>      With --preview: write one monitor (--monitor primary|N) to this file.
   --size WxH [--dpi N]  With --preview: render a made-up display instead of the real ones.
   --export              Only write the inventory export (see the "export" section of the config).
-  --settings            Open the settings app.
+  --settings            Open the settings window.
   --edit                Open the config file in Notepad.
   --info                Show the current values in a window.
   --info-json           Print the current values as JSON.
+  --import-bgi <file>   Convert a BgInfo .bgi file and print it as JSON ({config, notes}).
   --tokens [--json]     List the available {Tokens}.
   --fonts               List installed font families (one per line).
   --config <file>       Use a specific config file. Default: config.json next to the exe if
@@ -50,7 +62,16 @@ Log: %LOCALAPPDATA%\DeskInfo\deskinfo.log"#;
 
 /// Runs one command and returns the process exit code (0 = success, like `System.exit(0)`).
 pub fn run(invocation: Invocation) -> i32 {
-    let Invocation { command, config } = invocation;
+    let Invocation {
+        command,
+        config,
+        silent,
+        log_file,
+    } = invocation;
+    // Errors from the BgInfo-style starts (a double-click, a shortcut, a logon script) may have no
+    // console to go to: those show a message box unless /silent, as BgInfo's do.
+    let error_box =
+        !silent && matches!(command, Command::Countdown { .. } | Command::Render { .. });
 
     // Commands that don't need a config file.
     match &command {
@@ -65,6 +86,26 @@ pub fn run(invocation: Invocation) -> i32 {
         Command::Tokens { json } => {
             print(&tokens_text(*json));
             return 0;
+        }
+        Command::ImportBgi(file) => {
+            return match import_bgi_json(Path::new(file)) {
+                Ok(json) => {
+                    print(&json);
+                    0
+                }
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    1
+                }
+            };
+        }
+        Command::Unsupported(switch) => {
+            let text = format!(
+                "DeskInfo doesn't support BgInfo's {switch} switch. See DeskInfo.exe --help."
+            );
+            log(&text);
+            report_error(&text, !silent, log_file.as_deref());
+            return 2;
         }
         Command::Fonts => {
             match crate::render::Gfx::new() {
@@ -82,6 +123,15 @@ pub fn run(invocation: Invocation) -> i32 {
         .map(|p| PathBuf::from(win::expand_env(&p)))
         .unwrap_or_else(Paths::default_config);
     let config_path = std::path::absolute(&config_path).unwrap_or(config_path);
+
+    // The windows of a single-file DeskInfo.exe run from its unpacked files (unpack.rs).
+    if matches!(
+        command,
+        Command::Settings | Command::Info | Command::Countdown { .. }
+    ) && let Some(code) = unpack::delegate(&config_path)
+    {
+        return code;
+    }
 
     // The `?` operator inside means "if this failed, stop and return the error", much like an
     // exception propagating up in Java. The closure collects all those errors in one place.
@@ -112,9 +162,60 @@ pub fn run(invocation: Invocation) -> i32 {
         Ok(code) => code,
         Err(e) => {
             log(&format!("Error: {e}"));
-            print(&format!("Error: {e}\nSee {}", Paths::log().display()));
+            report_error(
+                &format!("Error: {e}\nSee {}", Paths::log().display()),
+                error_box,
+                log_file.as_deref(),
+            );
             1
         }
+    }
+}
+
+/// Tells the user about an error: on the console if there is one, otherwise in a message box when
+/// `boxed`; and in BgInfo's `/log:<file>` when one was given.
+fn report_error(text: &str, boxed: bool, log_file: Option<&str>) {
+    if let Some(file) = log_file {
+        use std::io::Write;
+        let path = win::expand_env(file);
+        let line = format!(
+            "{} DeskInfo: {}\r\n",
+            win::iso(&win::now_local()),
+            text.replace('\n', " ")
+        );
+        if let Err(e) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut f| f.write_all(line.as_bytes()))
+        {
+            log(&format!("Couldn't write to the /log file {path}: {e}"));
+        }
+    }
+    if !boxed || has_console() {
+        print(text);
+        return;
+    }
+    // SAFETY: a standard blocking dialog; both strings live until it returns.
+    unsafe {
+        MessageBoxW(
+            None,
+            &win::to_hstring(text),
+            windows::core::w!("DeskInfo"),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+}
+
+/// Is there somewhere for [`print`] to write: a file or pipe, or the terminal we were started
+/// from? (A double-click or a logon start has neither.)
+fn has_console() -> bool {
+    // SAFETY: these only query or change which console this process is connected to.
+    unsafe {
+        let stdout = GetStdHandle(STD_OUTPUT_HANDLE).unwrap_or_default();
+        (stdout != HANDLE::default() && !stdout.is_invalid())
+            || !GetConsoleWindow().is_invalid()
+            || AttachConsole(ATTACH_PARENT_PROCESS).is_ok()
     }
 }
 
@@ -135,7 +236,7 @@ fn run_with_config(
         Command::Export => write_export(&cfg, &info_block(&cfg)),
         Command::Preview(args) => preview(&cfg, &args)?,
         Command::Install { watch, recapture } => {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let exe = Paths::program();
             let line = install::run_command_line(&exe, watch, config_given.then_some(config_path));
             if !install::add_run_entry(&line) {
                 return Err("Could not write the Run registry key".into());
@@ -154,6 +255,14 @@ fn run_with_config(
             }
         }
         Command::Watch => return Ok(watch::run(config_path.to_path_buf())),
+        Command::Countdown { seconds } => {
+            install::upgrade_run_entry();
+            if launch::settings_with_countdown(config_path, seconds) {
+                // Read it again: the window may have converted or saved it.
+                let cfg = load_config(config_path);
+                render_and_export(&cfg, false).map_err(|e| e.to_string())?;
+            }
+        }
         Command::Render { recapture } => {
             render_and_export(&cfg, recapture).map_err(|e| e.to_string())?
         }
@@ -180,7 +289,7 @@ fn preview(cfg: &Config, args: &PreviewArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// The text for `--tokens`: a readable table, or JSON for the settings app.
+/// The text for `--tokens`: a readable table, or JSON for the settings window.
 fn tokens_text(json: bool) -> String {
     if json {
         let tokens: Vec<_> = sysinfo::TOKENS
@@ -256,6 +365,20 @@ fn read_config(path: &Path) -> Config {
     Config::default()
 }
 
+/// `--import-bgi`: converts a BgInfo file for the settings window. Prints
+/// `{"config": {...}, "notes": ["...", ...]}`; the pictures are written to DeskInfo's pictures
+/// folder and the config refers to them by full path until the profile is saved.
+fn import_bgi_json(path: &Path) -> Result<String, String> {
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
+    let mut import = crate::bgi::import(&bytes)?;
+    crate::bgi::save_pictures(&mut import, &win::Paths::local().join("pictures"));
+    let config: serde_json::Value =
+        serde_json::from_str(&import.config.to_json()).map_err(|e| e.to_string())?;
+    let out = serde_json::json!({ "config": config, "notes": import.notes });
+    serde_json::to_string_pretty(&out).map_err(|e| e.to_string())
+}
+
 /// Reads a BgInfo `.bgi` file and converts it (see `bgi.rs`). What couldn't be converted is
 /// written to the log. The `.bgi` file itself is never changed.
 fn load_bgi(path: &Path) -> Config {
@@ -270,7 +393,7 @@ fn load_bgi(path: &Path) -> Config {
             static TIP_SHOWN: std::sync::Once = std::sync::Once::new();
             TIP_SHOWN.call_once(|| {
                 log(&format!(
-                    "{}: read as a BgInfo file. Open it in the settings app and save it as \
+                    "{}: read as a BgInfo file. Open it in the settings window and save it as \
                      .json: it then loads faster and you can edit it.",
                     path.display()
                 ))
@@ -346,7 +469,7 @@ pub fn info_block(cfg: &Config) -> InfoBlock {
     crate::render::build_info(cfg, &mut source).without_pictures()
 }
 
-/// The filled-in lines as JSON, for `--info-json` (the settings app reads this).
+/// The filled-in lines as JSON, for `--info-json` (the settings window reads this).
 fn info_json(cfg: &Config) -> String {
     let info = info_block(cfg);
     let rows: Vec<_> = info

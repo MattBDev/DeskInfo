@@ -4,9 +4,41 @@
 // 1. It embeds the Windows *application manifest*: a small XML file inside the exe that tells
 //    Windows how to treat it. Ours says: we handle DPI per monitor (so Windows gives us real pixel
 //    sizes instead of blurry scaling), long paths are fine, and text is UTF-8.
+//
+//    The shipped DeskInfo.exe also needs the Windows App Runtime's list of WinUI classes in its
+//    manifest, so the settings window (DeskInfo.dll, see src/ui.rs) can find them without
+//    installing anything. The C# build writes that complete manifest (settings/app.manifest plus
+//    the runtime's list) and passes its path in DESKINFO_MANIFEST; see
+//    settings/DeskInfoSettings.csproj. A plain `cargo build` has no settings window, so it embeds
+//    the short version below.
 // 2. It turns on delay-loading for the big graphics and COM libraries (explained below).
+// 3. It packs the settings window's own files (DeskInfo.dll and its XAML resources) into the exe,
+//    compressed, when DESKINFO_UI_DIR names the folder they were published to. That makes
+//    DeskInfo.exe one file, like Bginfo.exe; src/unpack.rs unpacks them when a window opens. The
+//    Windows App Runtime they need isn't packed: it's installed on the PC (src/runtime.rs), and
+//    the minimum version is read from settings/DeskInfoSettings.csproj here.
 fn main() {
-    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+    pack_window_files();
+    runtime_version();
+    let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    println!("cargo:rerun-if-env-changed=DESKINFO_MANIFEST");
+    let full_manifest = std::env::var_os("DESKINFO_MANIFEST").filter(|p| !p.is_empty());
+    if let (Some(path), true) = (&full_manifest, msvc) {
+        let path = std::path::Path::new(path);
+        assert!(
+            path.is_file(),
+            "DESKINFO_MANIFEST: no file at {}",
+            path.display()
+        );
+        println!("cargo:rerun-if-changed={}", path.display());
+        // The linker reads the file and embeds it, adding only the standard "run as the user
+        // who started it" (UAC) entry.
+        println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
+            path.display()
+        );
+    } else if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         use embed_manifest::manifest::{ActiveCodePage, DpiAwareness, Setting};
         use embed_manifest::{embed_manifest, new_manifest};
         embed_manifest(
@@ -21,8 +53,9 @@ fn main() {
     // table at process start, so without this the idle `--watch` process would map Direct2D,
     // DirectWrite, COM and the shell just because the drawing code lives in the same exe. Drawing
     // happens in short-lived child processes (see src/watch/mod.rs), where these load on first use.
+    // (DeskInfo.dll, the settings window, isn't imported at all: src/ui.rs loads it by hand.)
     // MSVC only: the MinGW linker used for local checks has no /DELAYLOAD.
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+    if msvc {
         for dll in [
             "d2d1.dll",
             "dwrite.dll",
@@ -39,4 +72,107 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
     }
     println!("cargo:rerun-if-changed=build.rs");
+}
+
+/// The window's files that go into the exe, relative to DESKINFO_UI_DIR. Not the .pdb (debug
+/// symbols), and not the Windows App SDK helpers a publish copies but DeskInfo never loads
+/// (WebView2, background tasks, the bootstrapper: src/runtime.rs does its job).
+fn is_window_file(relative: &str) -> bool {
+    let lower = relative.to_ascii_lowercase();
+    matches!(lower.as_str(), "deskinfo.dll" | "deskinfo.pri")
+        || lower.ends_with(".xbf")
+        || lower.starts_with("assets\\")
+}
+
+/// Writes `$OUT_DIR/window_files.rs`: the packed files (`WINDOW_FILES`, empty without
+/// DESKINFO_UI_DIR) and an id that changes when any of them does (`WINDOW_FILES_ID`).
+///
+/// The format is simple on purpose, so src/unpack.rs reads it in a few lines: for each file, its
+/// name (u16 length + UTF-8), its size (u32), the deflated size (u32), then the deflated bytes.
+/// All numbers are little-endian.
+fn pack_window_files() {
+    println!("cargo:rerun-if-env-changed=DESKINFO_UI_DIR");
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let mut packed = Vec::new();
+    // FNV-1a over every file's name and bytes: a cheap fingerprint, not a security check.
+    let mut id: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut fnv = |bytes: &[u8]| {
+        for b in bytes {
+            id = (id ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    if let Some(dir) = std::env::var_os("DESKINFO_UI_DIR").filter(|d| !d.is_empty()) {
+        let dir = std::path::PathBuf::from(dir);
+        let mut files = Vec::new();
+        collect(&dir, &dir, &mut files);
+        files.retain(|(relative, _)| is_window_file(relative));
+        files.sort();
+        assert!(
+            files
+                .iter()
+                .any(|(r, _)| r.eq_ignore_ascii_case("DeskInfo.dll")),
+            "DESKINFO_UI_DIR: no DeskInfo.dll in {}",
+            dir.display()
+        );
+        for (relative, path) in &files {
+            println!("cargo:rerun-if-changed={}", path.display());
+            let data = std::fs::read(path).unwrap();
+            let deflated = miniz_oxide::deflate::compress_to_vec(&data, 9);
+            fnv(relative.as_bytes());
+            fnv(&data);
+            packed.extend_from_slice(&(relative.len() as u16).to_le_bytes());
+            packed.extend_from_slice(relative.as_bytes());
+            packed.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            packed.extend_from_slice(&(deflated.len() as u32).to_le_bytes());
+            packed.extend_from_slice(&deflated);
+        }
+    }
+    std::fs::write(out.join("window_files.bin"), &packed).unwrap();
+    std::fs::write(
+        out.join("window_files.rs"),
+        format!(
+            "/// The settings window's files, packed by build.rs (empty if it had none).\n\
+             pub static WINDOW_FILES: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/window_files.bin\"));\n\
+             /// Changes whenever any packed file does.\n\
+             pub const WINDOW_FILES_ID: &str = \"{id:016x}\";\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// Every file under `dir`, as (path relative to `root` with `\` separators, full path).
+fn collect(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    out: &mut Vec<(String, std::path::PathBuf)>,
+) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect(root, &path, out);
+        } else {
+            let relative = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('/', "\\");
+            out.push((relative, path));
+        }
+    }
+}
+
+/// The Windows App Runtime version the window is built against (the
+/// `Microsoft.WindowsAppSDK.Runtime` package in the C# project), as `DESKINFO_RUNTIME_VERSION`.
+/// It's the lowest installed version the window can use.
+fn runtime_version() {
+    let csproj = std::path::Path::new("../settings/DeskInfoSettings.csproj");
+    println!("cargo:rerun-if-changed={}", csproj.display());
+    let text = std::fs::read_to_string(csproj).unwrap_or_default();
+    let version = text
+        .split("Include=\"Microsoft.WindowsAppSDK.Runtime\"")
+        .nth(1)
+        .and_then(|rest| rest.split("Version=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or("2.0.0");
+    println!("cargo:rustc-env=DESKINFO_RUNTIME_VERSION={version}");
 }

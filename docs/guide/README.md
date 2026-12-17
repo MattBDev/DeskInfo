@@ -17,11 +17,14 @@ image doesn't, so Windows tiles it or squashes it and the desktop looks broken u
 again. DeskInfo makes **one image per monitor, at that monitor's exact size**, and redraws
 automatically when monitors change.
 
-## The three pieces
+## One program, three kinds of process
+
+Like BgInfo, DeskInfo is one program, `DeskInfo.exe`. What a process does depends on how it was
+started:
 
 ```mermaid
 flowchart LR
-    S["DeskInfoSettings.exe<br/>(settings window)"] -- "edits" --> C[(config.json)]
+    S["DeskInfo.exe --settings<br/>(loads DeskInfo.dll: the window)"] -- "edits" --> C[(config.json)]
     S -- "runs with --preview,<br/>--install, --fonts ..." --> E
     W["DeskInfo.exe --watch<br/>(watcher, always running)"] -- "starts on every change" --> R["DeskInfo.exe --redraw<br/>(draws, then exits)"]
     R -- "reads" --> C
@@ -33,8 +36,8 @@ flowchart LR
 
 | Folder | What's in it |
 |---|---|
-| `engine/` | `DeskInfo.exe`: collects the information, draws the images, sets the wallpaper, and watches for changes. About 9,300 lines of Rust, counting comments and tests. |
-| `settings/` | `DeskInfoSettings.exe`: the settings window with a live preview. About 2,400 lines of Rust. |
+| `engine/` | `DeskInfo.exe`: collects the information, draws the images, sets the wallpaper, watches for changes, and opens the windows. About 9,800 lines of Rust, counting comments and tests. |
+| `settings/` | `DeskInfo.dll`: the settings window (live preview, rich-text editor for the lines) and the info window, which `DeskInfo.exe` loads only when one opens. C# WinUI 3, compiled with Native AOT. Its `dotnet publish` builds the whole app. |
 | `ci/` | Test scripts that GitHub runs on a real Windows machine after every change. |
 | `samples/` | BgInfo `.bgi` files, each changing one setting, used to work out the format. |
 | `tools/` | Python scripts that read, compare and write `.bgi` files, with their tests. |
@@ -48,9 +51,12 @@ flowchart LR
 3. [Pointers, strings and structs, gently](03-pointers-strings-structs.md): the C ideas you need, with Java comparisons.
 4. [Windows concepts](04-windows-concepts.md): windows and messages, handles, DLLs, COM, the registry, WMI.
 5. [One redraw, step by step](05-one-redraw-step-by-step.md): follow a dock event through the code.
-6. [The settings app](06-settings-app.md): state, messages, update, view.
+6. [The settings window](06-settings-app.md): the view model, the live preview, and the rich-text editor.
 7. [Tests and CI](07-tests-and-ci.md): how changes are checked.
 8. [Exercises](08-exercises.md): changes to try, with hints.
+9. [One program](09-one-program.md): how the C# windows live inside `DeskInfo.exe` without
+   costing the watcher anything (DLLs, the Rust↔C# boundary, the installed runtime, packing the
+   window into the exe). Read it after chapter 6, or before exercise 9.
 
 Side trip: never really understood Unicode, UTF-8 or UTF-16? Read
 [Text in computers, from zero](text-encoding.md) before chapter 3. It assumes you know nothing
@@ -64,9 +70,10 @@ Look up unfamiliar words in the [glossary](glossary.md).
 
 ## Where to start in the code
 
-- [`engine/src/main.rs`](../../engine/src/main.rs): 70 lines. Every file in the engine is listed there.
+- [`engine/src/main.rs`](../../engine/src/main.rs): about 80 lines. Every file in the engine is listed there.
 - [`engine/src/commands.rs`](../../engine/src/commands.rs): one `match` with one arm per command. It's the table of contents of the program.
 - [`engine/src/engine.rs`](../../engine/src/engine.rs): the heart. `apply` lists the steps of a redraw.
+- [`engine/src/ui.rs`](../../engine/src/ui.rs) and [`settings/Program.cs`](../../settings/Program.cs): the two sides of the one function where Rust calls the C# windows.
 
 Every source file starts with a comment that says what it does and which chapter explains its
 ideas. Comments marked `SAFETY:` explain in plain words what an `unsafe` block is doing.

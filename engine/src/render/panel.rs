@@ -25,7 +25,9 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ROUNDED_RECT,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
-use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, IDWriteTextLayout};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_TEXT_RANGE, IDWriteTextFormat, IDWriteTextLayout,
+};
 use windows_core::Result;
 use windows_numerics::Vector2;
 
@@ -90,6 +92,8 @@ struct Piece {
     /// share a baseline.
     dy: f32,
     color: Rgba,
+    /// Parts in their own colour (from `{style:color=...}`): (start, length, colour).
+    colors: Vec<(u32, u32, Rgba)>,
 }
 
 impl Piece {
@@ -101,6 +105,7 @@ impl Piece {
             baseline: text.baseline,
             dy: 0.0,
             color,
+            colors: text.colors,
         }
     }
 }
@@ -180,6 +185,7 @@ impl Gfx {
             base_dir: cfg.base_dir.as_deref(),
             scale: spacing.scale,
             max_width: spacing.max_width,
+            points_to_pixels: spacing.dpi as f32 / 72.0,
             hidden: Rc::new(Cell::new(false)),
         };
         let (blocks, label_column) = self.lay_out_blocks(cfg, info, &spacing, &pictures)?;
@@ -253,11 +259,13 @@ impl Gfx {
 
         // `zip` walks two lists side by side, like Python's `zip`.
         for (row, style) in info.rows.iter().zip(&styles) {
+            let (row_label, row_value) = bulleted(row);
+            let (row_label, row_value) = (row_label.as_str(), row_value.as_str());
             // A row with no label and only pictures starts at the left edge, like BgInfo's
             // pictures on a line of their own, instead of in the value column.
-            let picture_only = row.label.is_empty()
-                && template::has_pictures(&row.value)
-                && template::strip_pictures(&row.value).is_empty();
+            let picture_only = row_label.is_empty()
+                && template::has_pictures(row_value)
+                && template::strip_pictures(row_value).is_empty();
             let block = match row.kind {
                 RowKind::Separator => Block::Separator {
                     height: small_gap,
@@ -265,11 +273,11 @@ impl Gfx {
                 },
                 RowKind::Spacer => Block::Spacer { height: small_gap },
                 RowKind::Line if style.align == HAlign::Left && !picture_only => {
-                    let label = if row.label.is_empty() {
+                    let label = if row_label.is_empty() {
                         None
                     } else {
                         let text = self.rich_text(
-                            &row.label,
+                            row_label,
                             &style.label_format,
                             label_column.max(1.0),
                             false,
@@ -280,7 +288,7 @@ impl Gfx {
                     let mut label = label;
                     let mut values: Vec<Piece> = Vec::new();
                     let mut height = 0.0;
-                    for line in row.value.split('\n') {
+                    for line in row_value.split('\n') {
                         let text = self.rich_text(
                             line,
                             &style.value_format,
@@ -307,11 +315,11 @@ impl Gfx {
                 RowKind::Line => {
                     let mut lines = Vec::new();
                     let mut height = 0.0;
-                    for (i, line) in row.value.split('\n').enumerate() {
+                    for (i, line) in row_value.split('\n').enumerate() {
                         // Only the first line of a value gets the label.
-                        let label = if i == 0 && !row.label.is_empty() {
+                        let label = if i == 0 && !row_label.is_empty() {
                             let text = self.rich_text(
-                                &row.label,
+                                row_label,
                                 &style.label_format,
                                 max_width * 0.5,
                                 false,
@@ -399,14 +407,28 @@ impl Gfx {
     ) -> Result<f32> {
         let mut widest: f32 = 0.0;
         for (row, style) in info.rows.iter().zip(styles) {
-            if row.kind == RowKind::Line && style.align == HAlign::Left && !row.label.is_empty() {
+            let label = bulleted(row).0;
+            if row.kind == RowKind::Line && style.align == HAlign::Left && !label.is_empty() {
                 widest = widest.max(
-                    self.rich_text(&row.label, &style.label_format, max_width, false, pictures)?
+                    self.rich_text(&label, &style.label_format, max_width, false, pictures)?
                         .width,
                 );
             }
         }
         Ok(widest.min(max_width * 0.5))
+    }
+}
+
+/// A row's label and value, with a bullet in front if the row asks for one: before the label,
+/// or before the value when there's no label.
+fn bulleted(row: &super::Row) -> (String, String) {
+    const BULLET: &str = "\u{2022}  ";
+    if !row.style.bullet.unwrap_or(false) || row.kind != RowKind::Line {
+        (row.label.clone(), row.value.clone())
+    } else if row.label.is_empty() {
+        (String::new(), format!("{BULLET}{}", row.value))
+    } else {
+        (format!("{BULLET}{}", row.label), row.value.clone())
     }
 }
 
@@ -601,10 +623,26 @@ impl TextPen<'_> {
                     X: x + self.offset,
                     Y: y + self.offset,
                 };
+                // Coloured parts carry their own brush ("drawing effect"), which DrawTextLayout
+                // uses instead of the one it's given. The shadow must be one colour, so those
+                // parts get the shadow brush for this pass.
+                for (start, length, _) in &piece.colors {
+                    piece
+                        .layout
+                        .SetDrawingEffect(shadow, range(*start, *length))?;
+                }
                 self.pictures_hidden.set(true);
                 self.canvas
                     .DrawTextLayout(at, &piece.layout, shadow, D2D1_DRAW_TEXT_OPTIONS_NONE);
                 self.pictures_hidden.set(false);
+            }
+            for (start, length, color) in &piece.colors {
+                let brush = self
+                    .canvas
+                    .CreateSolidColorBrush(&to_d2d_color(*color), None)?;
+                piece
+                    .layout
+                    .SetDrawingEffect(&brush, range(*start, *length))?;
             }
             let brush = self
                 .canvas
@@ -617,5 +655,13 @@ impl TextPen<'_> {
             );
         }
         Ok(())
+    }
+}
+
+/// A DirectWrite text range.
+fn range(start: u32, length: u32) -> DWRITE_TEXT_RANGE {
+    DWRITE_TEXT_RANGE {
+        startPosition: start,
+        length,
     }
 }

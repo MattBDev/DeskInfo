@@ -378,7 +378,7 @@ fn busy() -> bool {
 /// Starts `DeskInfo.exe <args> --config <file>` as a new process.
 fn spawn_self(args: &[&str]) -> Option<std::process::Child> {
     let config_path = with(|w| w.config_path.clone())?;
-    let exe = std::env::current_exe().ok()?;
+    let exe = Paths::program();
     match std::process::Command::new(exe)
         .args(args)
         .arg("--config")

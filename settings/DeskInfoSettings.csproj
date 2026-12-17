@@ -1,0 +1,125 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The settings and info windows of DeskInfo.exe. DeskInfo is one program, like BgInfo:
+    `DeskInfo.exe /settings` (or /info) opens these windows. They are C#, and Native AOT compiles them to
+    DeskInfo.dll, which DeskInfo.exe (Rust, in ../engine) loads only when a window opens, so the
+    watcher never pays for .NET or WinUI. See docs/guide/09-one-program.md.
+
+    `dotnet publish -c Release -r win-x64 -o <dir>` builds the whole app into <dir>, as ONE file,
+    DeskInfo.exe, like Bginfo.exe:
+      1. this project, as DeskInfo.dll (NativeLib=Shared; it exports `deskinfo_ui_main`), with its
+         resource index and compiled XAML. It uses the Windows App Runtime installed on the PC
+         (framework-dependent: WindowsAppSDKSelfContained=false), so the ~110 MB runtime isn't
+         shipped; the engine adds it to the process (engine/src/runtime.rs);
+      2. DeskInfo.exe, by running cargo with DESKINFO_UI_DIR set: engine/build.rs packs step 1's
+         files into the exe, compressed, and engine/src/unpack.rs unpacks them when a window
+         opens. Then step 1's files are removed from <dir>.
+
+    A plain `dotnet build` (Debug, F5) makes a normal .NET program with only the windows; it runs
+    the engine from ../engine/target (see Services/Engine.cs).
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>DeskInfoSettings</RootNamespace>
+    <!-- DeskInfo.dll, and its resource index DeskInfo.pri: Windows looks for "<exe name>.pri". -->
+    <AssemblyName>DeskInfo</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant())</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>preview</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Program.cs has our own Main and the entry point DeskInfo.exe calls. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <Version>0.4.0</Version>
+    <Product>DeskInfo</Product>
+
+    <WindowsPackageType>None</WindowsPackageType>
+    <!-- Use the Windows App Runtime installed on the PC instead of shipping it. -->
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <!-- The published DLL runs inside DeskInfo.exe, which adds the installed runtime itself
+         (engine/src/runtime.rs). A Debug build (winapp run, dotnet run) is its own exe and lets
+         the Windows App SDK's bootstrapper do it. -->
+    <WindowsAppSdkBootstrapInitialize Condition="'$(Configuration)' == 'Release'">false</WindowsAppSdkBootstrapInitialize>
+    <SelfContained>true</SelfContained>
+    <PublishAot>true</PublishAot>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <!-- Only English resources; the satellite folders are most of a self-contained app's files. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+
+    <!-- Native AOT: a DLL instead of an exe. CustomNativeMain keeps this an app project (App.xaml,
+         the runtime's manifest) while the entry point lives elsewhere: in DeskInfo.exe. The .NET
+         runtime starts on the first call into the DLL. -->
+    <NativeLib>Shared</NativeLib>
+    <CustomNativeMain>true</CustomNativeMain>
+  </PropertyGroup>
+
+  <!-- The engine: which Rust target matches the .NET runtime identifier, and where cargo puts it.
+       Its own target folder, because the full manifest would otherwise make every plain
+       `cargo build` start over. -->
+  <PropertyGroup>
+    <EngineDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\engine'))</EngineDir>
+    <EngineTriple Condition="'$(RuntimeIdentifier)' == 'win-x64'">x86_64-pc-windows-msvc</EngineTriple>
+    <EngineTriple Condition="'$(RuntimeIdentifier)' == 'win-arm64'">aarch64-pc-windows-msvc</EngineTriple>
+    <EngineTargetDir>$(EngineDir)\target\app</EngineTargetDir>
+    <EngineExe>$(EngineTargetDir)\$(EngineTriple)\release\DeskInfo.exe</EngineExe>
+    <!-- Set to false to publish only the DLL and the runtime (no Rust toolchain needed). -->
+    <BuildEngine Condition="'$(BuildEngine)' == ''">true</BuildEngine>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\AppIcon.ico" />
+    <Manifest Include="$(ApplicationManifest)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- MVVM: [ObservableProperty] source generators (no reflection, AOT-safe). -->
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <!-- SettingsCard / SettingsExpander: the Windows 11 Settings look. -->
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.3.261208" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <!-- Only the parts the app uses: the metapackage would also bring AI (onnxruntime, DirectML), ML,
+         Widgets and Search, about 50 MB the app never loads. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.DWrite" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.2" />
+  </ItemGroup>
+
+  <!-- An unpackaged publish leaves out the app's own resource index and compiled XAML (the
+       Debug build has them), and the window can't load without them: "XAML parsing failed". -->
+  <Target Name="CopyXamlResourcesToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <AppXamlResources Include="$(OutDir)$(AssemblyName).pri;$(OutDir)**\*.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(AppXamlResources)" DestinationFiles="@(AppXamlResources->'$(PublishDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <!-- Step 2 above: DeskInfo.exe, with the window's files packed in. Its manifest is our own
+       app.manifest (a framework-dependent app needs no list of WinUI's classes in it). -->
+  <!-- After every step that writes the window's files into the publish folder, including Native
+       AOT's own: it copies the finished DLL in after "Publish" (CopyNativeBinary). -->
+  <Target Name="PublishEngine" AfterTargets="Publish" DependsOnTargets="CopyNativeBinary;_CopyAotSymbols;CopyXamlResourcesToPublish" Condition="'$(BuildEngine)' == 'true'">
+    <Error Condition="'$(EngineTriple)' == ''" Text="DeskInfo is built for win-x64 or win-arm64, not '$(RuntimeIdentifier)'." />
+    <PropertyGroup>
+      <_Manifest>$(MSBuildProjectDirectory)\app.manifest</_Manifest>
+      <!-- The publish folder, without its trailing \ ("dir\." resolves to "dir"). -->
+      <_WindowFiles>$([System.IO.Path]::GetFullPath('$(PublishDir).'))</_WindowFiles>
+    </PropertyGroup>
+    <Exec Command="cargo build --release --locked --target $(EngineTriple)"
+          WorkingDirectory="$(EngineDir)"
+          EnvironmentVariables="CARGO_TARGET_DIR=$(EngineTargetDir);DESKINFO_MANIFEST=$(_Manifest);DESKINFO_UI_DIR=$(_WindowFiles)" />
+    <!-- Now inside the exe: the window's files, and what the Windows App SDK copies but DeskInfo
+         never loads (its bootstrapper, WebView2, background tasks) or doesn't ship (symbols). -->
+    <ItemGroup>
+      <_Packed Include="$(PublishDir)DeskInfo.dll;$(PublishDir)DeskInfo.pri;$(PublishDir)DeskInfo.pdb;$(PublishDir)*.xbf;$(PublishDir)Microsoft.*.dll;$(PublishDir)WebView2Loader.dll" />
+    </ItemGroup>
+    <Delete Files="@(_Packed)" />
+    <Copy SourceFiles="$(EngineExe)" DestinationFolder="$(PublishDir)" />
+  </Target>
+</Project>

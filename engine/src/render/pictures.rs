@@ -13,8 +13,9 @@
 //! this ("The other direction: Windows calling our object"); chapter 5 shows where it fits in
 //! a redraw.
 
+use super::text::Span;
 use super::{Gfx, Image};
-use crate::template::{PictureRef, Segment, segments};
+use crate::template::{PictureRef, Segment, SpanStyle, segments};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -41,6 +42,8 @@ pub(super) struct Pictures<'a> {
     pub scale: f32,
     /// The widest a picture may be: the panel's width.
     pub max_width: f32,
+    /// Font points to pixels on this monitor (`dpi / 72`), for `{style:size=...}`.
+    pub points_to_pixels: f32,
     /// Set while the drop shadow is drawn, so pictures are drawn once, not shadowed.
     pub hidden: Rc<Cell<bool>>,
 }
@@ -167,8 +170,8 @@ impl Gfx {
             .clone()
     }
 
-    /// Lays out text that may hold pictures (see the module notes). Text without pictures is
-    /// laid out the usual way.
+    /// Lays out text that may hold pictures and `{style:...}` spans (see the module notes and
+    /// `template.rs`). Text without either is laid out the usual way.
     pub(super) fn rich_text(
         &self,
         text: &str,
@@ -180,9 +183,26 @@ impl Gfx {
         let mut plain = String::new();
         // (position in UTF-16 units, the picture), because DirectWrite counts in UTF-16.
         let mut objects: Vec<(u32, IDWriteInlineObject)> = Vec::new();
+        // Spans in the order they open (outer before inner), and the ones still open.
+        let mut spans: Vec<Span> = Vec::new();
+        let mut open: Vec<usize> = Vec::new();
+        let utf16_len = |s: &str| s.encode_utf16().count() as u32;
         for segment in segments(text) {
             match segment {
                 Segment::Text(t) => plain.push_str(t),
+                Segment::StyleStart(style) => {
+                    open.push(spans.len());
+                    spans.push(span_for(
+                        &style,
+                        utf16_len(&plain),
+                        pictures.points_to_pixels,
+                    ));
+                }
+                Segment::StyleEnd => {
+                    if let Some(i) = open.pop() {
+                        spans[i].length = utf16_len(&plain) - spans[i].start;
+                    }
+                }
                 Segment::Picture(picture) => {
                     let Some(image) = self.picture(&picture, pictures) else {
                         continue;
@@ -202,6 +222,26 @@ impl Gfx {
                 }
             }
         }
-        self.text_with_objects(&plain, format, max_width, underline, &objects)
+        for i in open {
+            spans[i].length = utf16_len(&plain) - spans[i].start;
+        }
+        self.text_with_objects(&plain, format, max_width, underline, &objects, &spans)
+    }
+}
+
+/// A `{style:...}` span starting at `start`, with its size in pixels and its colour parsed.
+fn span_for(style: &SpanStyle, start: u32, points_to_pixels: f32) -> Span {
+    Span {
+        start,
+        length: 0,
+        bold: style.bold,
+        italic: style.italic,
+        underline: style.underline,
+        font: style.font.clone(),
+        pixels: style.size.map(|points| points * points_to_pixels),
+        color: style
+            .color
+            .as_deref()
+            .map(|c| crate::config::parse_color(c, (255, 255, 255, 255))),
     }
 }

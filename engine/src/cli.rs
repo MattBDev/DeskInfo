@@ -10,6 +10,12 @@
 //! variants carry extra data (like `Preview`, which carries a [`PreviewArgs`]).
 //!
 //! See `docs/guide/02-rust-for-java-and-python.md` for how Rust `enum`s and `match` work.
+//!
+//! **BgInfo's command line works too**, so scripts and shortcuts made for `Bginfo.exe` keep
+//! working: a profile named on its own (`DeskInfo.exe office.bgi`), `/timer:N`, `/popup`,
+//! `/silent`, `/log:<file>`, `/nolicprompt` and `/accepteula`. With no command, DeskInfo does
+//! what BgInfo does: it opens its window and draws after a 10-second countdown
+//! ([`Command::Countdown`]); `/timer:0` draws straight away.
 
 use std::path::PathBuf;
 
@@ -18,9 +24,20 @@ use std::path::PathBuf;
 pub struct Invocation {
     /// What to do.
     pub command: Command,
-    /// The raw `--config <file>` value, if one was given. `None` means "use the default config".
+    /// The raw `--config <file>` value (or, BgInfo style, a file named on its own), if one was
+    /// given. `None` means "use the default config".
     pub config: Option<String>,
+    /// BgInfo's `/silent` (or `/log`): never show an error in a message box.
+    pub silent: bool,
+    /// BgInfo's `/log:<file>`: also write errors to this file.
+    pub log_file: Option<String>,
 }
+
+/// BgInfo's countdown when none is given, in seconds.
+pub const DEFAULT_TIMER: u32 = 10;
+
+/// From this many seconds on BgInfo turns the countdown off; DeskInfo does the same.
+const NO_COUNTDOWN_FROM: u32 = 300;
 
 /// One thing DeskInfo can be asked to do. Exactly one is chosen per run.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,12 +58,15 @@ pub enum Command {
     Uninstall,
     /// `--edit`: open the config file in Notepad.
     Edit,
-    /// `--settings`: open the settings app.
+    /// `--settings`: open the settings window.
     Settings,
     /// `--info`: show the current values in a window.
     Info,
-    /// `--info-json`: print the current values as JSON (used by the settings app).
+    /// `--info-json`: print the current values as JSON (used by the settings window).
     InfoJson,
+    /// `--import-bgi <file.bgi>`: convert a BgInfo file and print the result as JSON (used by
+    /// the settings window). Its pictures are saved in DeskInfo's pictures folder.
+    ImportBgi(String),
     /// `--redraw <reasons>`: internal. A redraw the watcher asked for, run in a child process.
     /// The number is a set of "reason" bits (see `watch.rs`).
     Redraw(u32),
@@ -58,9 +78,17 @@ pub enum Command {
     Install { watch: bool, recapture: bool },
     /// `--watch`: stay running and redraw when something changes.
     Watch,
-    /// No command: render once and exit (what BgInfo does). `--recapture` first forgets the
-    /// remembered original wallpaper and uses whatever is on screen now.
+    /// `/timer:0` (BgInfo's switch) or `--recapture`: draw once and exit, with no window.
+    /// `--recapture` first forgets the remembered original wallpaper and uses whatever is on
+    /// screen now.
     Render { recapture: bool },
+    /// No command, or `/timer:N`: what `Bginfo.exe` does. Open the settings window; if nobody
+    /// touches it for `seconds`, draw and exit. `seconds` is 0 for no countdown (BgInfo's
+    /// `/timer:300` or more).
+    Countdown { seconds: u32 },
+    /// A BgInfo switch DeskInfo has no equivalent for (`/taskbar`, `/all`, `/rtf`). It's an
+    /// error rather than ignored, so a script doesn't silently do something else.
+    Unsupported(String),
 }
 
 /// The options that go with `--preview`.
@@ -97,12 +125,76 @@ impl Args<'_> {
             .any(|a| a.eq_ignore_ascii_case(flag) || a.eq_ignore_ascii_case(&windows_style))
     }
 
+    /// A BgInfo-style switch with an optional value: `/name`, `/name:value`, `/name value`, and
+    /// the same with `--` (and `--name=value`). `None`: not there. `Some(None)`: there, with no
+    /// value.
+    fn switch(&self, name: &str) -> Option<Option<String>> {
+        for (i, arg) in self.0.iter().enumerate() {
+            let lower = arg.to_ascii_lowercase();
+            let Some(rest) = lower
+                .strip_prefix("--")
+                .or_else(|| lower.strip_prefix('/'))
+                .and_then(|r| r.strip_prefix(name))
+            else {
+                continue;
+            };
+            if rest.is_empty() {
+                let next = self.0.get(i + 1).filter(|v| !is_flag(v)).cloned();
+                return Some(next);
+            }
+            if rest.starts_with([':', '=']) {
+                // Keep the value's own letter case (it may be a path).
+                return Some(Some(arg[arg.len() - rest.len() + 1..].to_string()));
+            }
+        }
+        None
+    }
+
+    /// BgInfo names its profile on its own: `Bginfo.exe office.bgi /timer:0`. That's the first
+    /// word that isn't a flag and isn't the value of one.
+    fn positional(&self) -> Option<String> {
+        let mut previous: Option<&str> = None;
+        for arg in self.0 {
+            let is_value = previous.is_some_and(|p| {
+                let p = p.to_ascii_lowercase();
+                let p = p.trim_start_matches(['-', '/']);
+                VALUE_FLAGS.contains(&p)
+            });
+            if !is_flag(arg) && !is_value {
+                return Some(arg.clone());
+            }
+            previous = Some(arg);
+        }
+        None
+    }
+
     /// The word right after `flag`, unless that word is itself another `--flag`.
     /// `value("--config")` on `["--config", "a.json"]` gives `Some("a.json")`.
     fn value(&self, flag: &str) -> Option<String> {
         let i = self.0.iter().position(|a| a.eq_ignore_ascii_case(flag))?;
         self.0.get(i + 1).filter(|v| !v.starts_with("--")).cloned()
     }
+}
+
+/// The flags whose next word is their value, so it isn't taken for a profile name.
+const VALUE_FLAGS: &[&str] = &[
+    "config",
+    "import-bgi",
+    "redraw",
+    "preview",
+    "out",
+    "monitor",
+    "size",
+    "dpi",
+    "timer",
+    "log",
+    "rtf",
+];
+
+/// `--name` or `/name`. Windows paths don't start with one `/`, so a path is never a flag; a
+/// network path written with forward slashes (`//server/share/x.bgi`) starts with two.
+fn is_flag(word: &str) -> bool {
+    word.starts_with('-') || (word.starts_with('/') && !word.starts_with("//"))
 }
 
 /// Parses `WxH` (like `1920x1080`) into numbers.
@@ -118,7 +210,7 @@ fn parse_size(text: &str) -> Option<(u32, u32)> {
 /// "install with watching", not "watch".
 pub fn parse(args: &[String]) -> Invocation {
     let a = Args(args);
-    let config = a.value("--config");
+    let config = a.value("--config").or_else(|| a.positional());
 
     let command = if a.has("--help") || a.has("-h") || a.has("/?") {
         Command::Help
@@ -142,6 +234,8 @@ pub fn parse(args: &[String]) -> Invocation {
         Command::Settings
     } else if a.has("--info") {
         Command::Info
+    } else if let Some(file) = a.value("--import-bgi") {
+        Command::ImportBgi(file)
     } else if a.has("--info-json") {
         Command::InfoJson
     } else if let Some(reasons) = a.value("--redraw") {
@@ -157,13 +251,45 @@ pub fn parse(args: &[String]) -> Invocation {
         }
     } else if a.has("--watch") {
         Command::Watch
+    } else if a.has("--recapture") {
+        Command::Render { recapture: true }
     } else {
-        Command::Render {
-            recapture: a.has("--recapture"),
-        }
+        bgi_style(&a)
     };
 
-    Invocation { command, config }
+    let log_file = a.switch("log").flatten();
+    let silent = a.has("--silent") || a.switch("log").is_some();
+    Invocation {
+        command,
+        config,
+        silent,
+        log_file,
+    }
+}
+
+/// No DeskInfo command: read BgInfo's switches, like `Bginfo.exe` would.
+/// (`/nolicprompt` and `/accepteula` need nothing: DeskInfo has no licence prompt.)
+fn bgi_style(a: &Args) -> Command {
+    for unsupported in ["taskbar", "all", "rtf"] {
+        if a.switch(unsupported).is_some() {
+            return Command::Unsupported(format!("/{unsupported}"));
+        }
+    }
+    if a.has("--popup") {
+        return Command::Info;
+    }
+    let seconds = match a.switch("timer") {
+        None => DEFAULT_TIMER,
+        // A missing or unreadable number counts as the default, as in BgInfo.
+        Some(value) => value
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(DEFAULT_TIMER),
+    };
+    match seconds {
+        0 => Command::Render { recapture: false },
+        s if s >= NO_COUNTDOWN_FROM => Command::Countdown { seconds: 0 },
+        s => Command::Countdown { seconds: s },
+    }
 }
 
 fn parse_preview(a: &Args) -> PreviewArgs {
@@ -207,12 +333,76 @@ mod tests {
     }
 
     #[test]
-    fn no_arguments_renders_once() {
-        assert_eq!(run("").command, Command::Render { recapture: false });
+    fn no_arguments_is_bginfo_countdown() {
+        assert_eq!(run("").command, Command::Countdown { seconds: 10 });
         assert_eq!(
             run("--recapture").command,
             Command::Render { recapture: true }
         );
+    }
+
+    #[test]
+    fn bginfo_timer() {
+        assert_eq!(
+            run("/timer:0").command,
+            Command::Render { recapture: false }
+        );
+        assert_eq!(run("/TIMER:5").command, Command::Countdown { seconds: 5 });
+        assert_eq!(run("--timer 7").command, Command::Countdown { seconds: 7 });
+        assert_eq!(
+            run("--timer=0").command,
+            Command::Render { recapture: false }
+        );
+        assert_eq!(run("/timer:300").command, Command::Countdown { seconds: 0 });
+        assert_eq!(
+            run("/timer:abc").command,
+            Command::Countdown { seconds: 10 }
+        );
+        // A DeskInfo command wins: /timer only matters when there is none.
+        assert_eq!(run("--watch /timer:0").command, Command::Watch);
+    }
+
+    #[test]
+    fn bginfo_profile_named_on_its_own() {
+        let i = run("C:\\cfg\\office.bgi /timer:0 /silent /nolicprompt");
+        assert_eq!(i.config.as_deref(), Some("C:\\cfg\\office.bgi"));
+        assert_eq!(i.command, Command::Render { recapture: false });
+        assert!(i.silent);
+        // --config wins, and a flag's value is never taken for the profile.
+        assert_eq!(
+            run("a.bgi --config b.json").config.as_deref(),
+            Some("b.json")
+        );
+        assert_eq!(run("--preview shots").config, None);
+        assert_eq!(run("--timer 5").config, None);
+        assert_eq!(run("--log C:\\l.txt").config, None);
+        // Network paths, as from a Remote Desktop session's \\tsclient share.
+        let unc = r"\\tsclient\C\bginfo\default.bgi";
+        assert_eq!(run(&format!("{unc} /timer:0")).config.as_deref(), Some(unc));
+        assert_eq!(
+            run("//srv/share/a.bgi").config.as_deref(),
+            Some("//srv/share/a.bgi")
+        );
+    }
+
+    #[test]
+    fn bginfo_switches() {
+        assert_eq!(run("/popup").command, Command::Info);
+        assert_eq!(
+            run("x.bgi /taskbar").command,
+            Command::Unsupported("/taskbar".into())
+        );
+        assert_eq!(
+            run("/rtf:out.rtf").command,
+            Command::Unsupported("/rtf".into())
+        );
+        let i = run("/timer:0 /log:C:\\Logs\\BgInfo.txt");
+        assert_eq!(i.log_file.as_deref(), Some("C:\\Logs\\BgInfo.txt"));
+        assert!(
+            i.silent,
+            "/log means errors go to the file, not a message box"
+        );
+        assert!(!run("/timer:0").silent);
     }
 
     #[test]
@@ -278,5 +468,6 @@ mod tests {
             .needs_com()
         );
         assert!(Command::Render { recapture: false }.needs_com());
+        assert!(Command::Countdown { seconds: 10 }.needs_com());
     }
 }

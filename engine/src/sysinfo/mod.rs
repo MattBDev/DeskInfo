@@ -26,7 +26,7 @@ use crate::template::Source;
 use crate::win::{self, reg};
 use std::collections::HashMap;
 
-/// The built-in tokens, with a description of each. Shown by `--tokens` and in the settings app.
+/// The built-in tokens, with a description of each. Shown by `--tokens` and in the settings window.
 pub const TOKENS: &[(&str, &str)] = &[
     ("ComputerName", "Computer name"),
     ("UserName", "Signed-in user"),

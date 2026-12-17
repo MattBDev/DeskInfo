@@ -4,7 +4,7 @@
 //! - A **text format** is a font choice: family, size, bold, italic. Like a Java `Font`.
 //! - A **text layout** is one piece of text in a format, measured and ready to draw.
 
-use super::Gfx;
+use super::{Gfx, Rgba};
 use crate::win::{string_from_utf16, to_hstring};
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
@@ -25,10 +25,28 @@ pub(super) struct Text {
     /// From the top to the baseline (the line letters sit on). A picture in the text can push
     /// it down; the panel uses it to line labels up with their values.
     pub baseline: f32,
+    /// Parts drawn in their own colour (`{style:color=...}`), as (start, length, colour) in
+    /// UTF-16 units. The rest uses the piece's colour. The panel turns these into brushes when it
+    /// draws, because a brush belongs to one canvas.
+    pub colors: Vec<(u32, u32, Rgba)>,
+}
+
+/// Formatting for part of a piece of text, from a `{style:...}` span, ready for DirectWrite:
+/// the range is in UTF-16 units and the size in pixels. `None` keeps the piece's own setting.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Span {
+    pub start: u32,
+    pub length: u32,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub underline: Option<bool>,
+    pub font: Option<String>,
+    pub pixels: Option<f32>,
+    pub color: Option<Rgba>,
 }
 
 impl Gfx {
-    /// The names of all installed font families, sorted (for `--fonts` and the settings app).
+    /// The names of all installed font families, sorted (for `--fonts` and the settings window).
     pub fn font_families(&self) -> Vec<String> {
         let mut names_found = Vec::new();
         // SAFETY: COM calls; each family name is copied out of a buffer sized from
@@ -117,10 +135,11 @@ impl Gfx {
         max_width: f32,
         underline: bool,
     ) -> Result<Text> {
-        self.text_with_objects(text, format, max_width, underline, &[])
+        self.text_with_objects(text, format, max_width, underline, &[], &[])
     }
 
-    /// [`Gfx::text`], with pictures put in at the given positions (see `pictures.rs`).
+    /// [`Gfx::text`], with pictures put in at the given positions (see `pictures.rs`) and
+    /// styled spans applied. Spans are applied in order, so an inner (later) span wins.
     pub(super) fn text_with_objects(
         &self,
         text: &str,
@@ -128,6 +147,7 @@ impl Gfx {
         max_width: f32,
         underline: bool,
         objects: &[(u32, IDWriteInlineObject)],
+        spans: &[Span],
     ) -> Result<Text> {
         // DirectWrite wants UTF-16 (see `docs/guide/03-pointers-strings-structs.md`). No
         // terminating zero here: we pass the length along with the characters.
@@ -152,6 +172,42 @@ impl Gfx {
                 };
                 layout.SetUnderline(true, everything)?;
             }
+            let mut colors = Vec::new();
+            for span in spans.iter().filter(|s| s.length > 0) {
+                let range = DWRITE_TEXT_RANGE {
+                    startPosition: span.start,
+                    length: span.length,
+                };
+                if let Some(bold) = span.bold {
+                    let weight = if bold {
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD
+                    } else {
+                        DWRITE_FONT_WEIGHT_NORMAL
+                    };
+                    layout.SetFontWeight(weight, range)?;
+                }
+                if let Some(italic) = span.italic {
+                    let style = if italic {
+                        DWRITE_FONT_STYLE_ITALIC
+                    } else {
+                        DWRITE_FONT_STYLE_NORMAL
+                    };
+                    layout.SetFontStyle(style, range)?;
+                }
+                if let Some(on) = span.underline {
+                    layout.SetUnderline(on, range)?;
+                }
+                if let Some(font) = &span.font {
+                    // An uninstalled font falls back by itself: DirectWrite substitutes one.
+                    layout.SetFontFamilyName(&to_hstring(font), range)?;
+                }
+                if let Some(pixels) = span.pixels {
+                    layout.SetFontSize(pixels.max(1.0), range)?;
+                }
+                if let Some(color) = span.color {
+                    colors.push((span.start, span.length, color));
+                }
+            }
             for (position, object) in objects {
                 let one_character = DWRITE_TEXT_RANGE {
                     startPosition: *position,
@@ -173,6 +229,7 @@ impl Gfx {
                 width: metrics.width.min(max_width),
                 height: metrics.height,
                 baseline,
+                colors,
             })
         }
     }

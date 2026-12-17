@@ -7,6 +7,8 @@
 //! {Name}          a built-in token, like {ComputerName}
 //! {kind:arg}      a custom token, like {env:PATH}, {reg:HKLM\...}, {wmiq:SELECT ...}
 //! {picture:path}  a picture, drawn where the token is (see [`PictureRef`])
+//! {style:b|i|u|font=Consolas|size=14|color=#FFFF0000} ... {/style}
+//!                 text drawn in a different style (see [`SpanStyle`]); spans can nest
 //! {{ and }}       a literal { or }
 //! ```
 //!
@@ -22,6 +24,82 @@
 /// turn up in system information. The renderer draws the picture in their place.
 pub const PICTURE_START: char = '\u{E000}';
 pub const PICTURE_END: char = '\u{E001}';
+/// Mark a styled span in expanded text: `STYLE_START options STYLE_OPTIONS_END text STYLE_END`.
+/// Same idea as the picture markers.
+pub const STYLE_START: char = '\u{E002}';
+pub const STYLE_OPTIONS_END: char = '\u{E003}';
+pub const STYLE_END: char = '\u{E004}';
+
+/// A `{style:...}` token: formatting for the text up to the matching `{/style}`. Options are
+/// separated by `|`, like a picture's. Anything not given keeps the line's own style.
+///
+/// ```text
+/// b  i  u            bold, italic, underline on
+/// b=0  i=0  u=0      ...and off (for part of a bold value, say)
+/// font=Consolas      font family
+/// size=14            size in points
+/// color=#FFFF0000    colour, as in the config (#AARRGGBB, #RRGGBB or a name)
+/// ```
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SpanStyle {
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub underline: Option<bool>,
+    pub font: Option<String>,
+    pub size: Option<f32>,
+    pub color: Option<String>,
+}
+
+impl SpanStyle {
+    /// Reads the part after `style:`.
+    pub fn parse(arg: &str) -> SpanStyle {
+        let mut style = SpanStyle::default();
+        for option in arg.split('|') {
+            let option = option.trim();
+            let (key, value) = match option.split_once('=') {
+                Some((k, v)) => (k.trim().to_ascii_lowercase(), Some(v.trim())),
+                None => (option.to_ascii_lowercase(), None),
+            };
+            let on = value.is_none_or(|v| !matches!(v, "0" | "false" | "off" | "no"));
+            match key.as_str() {
+                "b" | "bold" => style.bold = Some(on),
+                "i" | "italic" => style.italic = Some(on),
+                "u" | "underline" => style.underline = Some(on),
+                "font" => style.font = value.filter(|v| !v.is_empty()).map(str::to_string),
+                "size" => {
+                    style.size = value
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .filter(|v| *v > 0.0)
+                }
+                "color" => style.color = value.filter(|v| !v.is_empty()).map(str::to_string),
+                _ => {}
+            }
+        }
+        style
+    }
+
+    /// Writes it back as a token's argument (the part after `style:`).
+    #[allow(dead_code)] // used by the tests; the settings window writes these itself
+    pub fn to_arg(&self) -> String {
+        let flag = |name: &str, v: Option<bool>| match v {
+            Some(true) => Some(name.to_string()),
+            Some(false) => Some(format!("{name}=0")),
+            None => None,
+        };
+        [
+            flag("b", self.bold),
+            flag("i", self.italic),
+            flag("u", self.underline),
+            self.font.as_ref().map(|f| format!("font={f}")),
+            self.size.map(|s| format!("size={s}")),
+            self.color.as_ref().map(|c| format!("color={c}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("|")
+    }
+}
 
 /// A `{picture:...}` token: `{picture:logo.png}`, `{picture:logo.png|width=120|transparent}`.
 /// `|` separates the options because Windows paths can't contain it.
@@ -72,7 +150,8 @@ impl PictureRef {
 
 /// Changes the `{picture:...}` tokens in a template (not yet expanded) with `change`, which
 /// gets each picture's number (0, 1, ...) and the picture. The rest of the text is untouched.
-/// The settings app uses this to edit a picture's width or path.
+/// Not used by the program itself (the settings window has its own C# version in
+/// `settings/Text/Markup.cs`); kept, with its tests, as the reference for the token format.
 #[allow(dead_code)]
 pub fn map_pictures(template: &str, mut change: impl FnMut(usize, &mut PictureRef)) -> String {
     let mut out = String::new();
@@ -104,27 +183,45 @@ pub fn pictures_in(template: &str) -> Vec<PictureRef> {
     found
 }
 
-/// A piece of expanded text: plain text, or a picture.
+/// A piece of expanded text: plain text, a picture, or the start or end of a styled span.
 #[derive(Debug, PartialEq)]
 pub enum Segment<'a> {
     Text(&'a str),
     Picture(PictureRef),
+    StyleStart(SpanStyle),
+    StyleEnd,
 }
 
-/// Splits expanded text into text and pictures, in order.
+/// Splits expanded text into text, pictures and style marks, in order.
 pub fn segments(text: &str) -> Vec<Segment<'_>> {
     let mut out = Vec::new();
     let mut rest = text;
-    while let Some(start) = rest.find(PICTURE_START) {
-        let after = &rest[start + PICTURE_START.len_utf8()..];
-        let Some(end) = after.find(PICTURE_END) else {
-            break;
-        };
+    while let Some(start) = rest.find([PICTURE_START, STYLE_START, STYLE_END]) {
         if start > 0 {
             out.push(Segment::Text(&rest[..start]));
         }
-        out.push(Segment::Picture(PictureRef::parse(&after[..end])));
-        rest = &after[end + PICTURE_END.len_utf8()..];
+        let mark = rest[start..].chars().next().unwrap_or(STYLE_END);
+        let after = &rest[start + mark.len_utf8()..];
+        if mark == STYLE_END {
+            out.push(Segment::StyleEnd);
+            rest = after;
+            continue;
+        }
+        let close = if mark == PICTURE_START {
+            PICTURE_END
+        } else {
+            STYLE_OPTIONS_END
+        };
+        let Some(end) = after.find(close) else {
+            rest = after;
+            break;
+        };
+        out.push(if mark == PICTURE_START {
+            Segment::Picture(PictureRef::parse(&after[..end]))
+        } else {
+            Segment::StyleStart(SpanStyle::parse(&after[..end]))
+        });
+        rest = &after[end + close.len_utf8()..];
     }
     if !rest.is_empty() {
         out.push(Segment::Text(rest));
@@ -137,14 +234,14 @@ pub fn has_pictures(text: &str) -> bool {
     text.contains(PICTURE_START)
 }
 
-/// Expanded text with the pictures taken out, for text-only outputs (the inventory file, the
-/// info window).
+/// Expanded text with the pictures and style marks taken out, for text-only outputs (the
+/// inventory file, the info window).
 pub fn strip_pictures(text: &str) -> String {
     let joined: String = segments(text)
         .into_iter()
         .filter_map(|s| match s {
             Segment::Text(t) => Some(t),
-            Segment::Picture(_) => None,
+            _ => None,
         })
         .collect();
     joined.trim().to_string()
@@ -196,6 +293,15 @@ fn parse(template: &str) -> Vec<Piece<'_>> {
                 }
                 out.push(Piece::Literal('}'));
                 i += 2;
+                start = i;
+            }
+            // `{/style}` ends a styled span; `/` isn't allowed in other token names.
+            b'{' if template[i + 1..].starts_with("/style}") => {
+                if start < i {
+                    out.push(Piece::Text(&template[start..i]));
+                }
+                out.push(Piece::Token("/style"));
+                i += "{/style}".len();
                 start = i;
             }
             b'{' => {
@@ -270,6 +376,14 @@ pub fn expand(template: &str, src: &mut dyn Source) -> String {
                 out.push_str(&t["picture:".len()..]);
                 out.push(PICTURE_END);
             }
+            // Styles are neither a field nor a value: a line of styled fields that are all
+            // empty is still hidden.
+            Piece::Token(t) if t.starts_with("style:") => {
+                out.push(STYLE_START);
+                out.push_str(&t["style:".len()..]);
+                out.push(STYLE_OPTIONS_END);
+            }
+            Piece::Token("/style") => out.push(STYLE_END),
             Piece::Token(t) => {
                 any_token = true;
                 match src.get(t) {
@@ -293,7 +407,59 @@ pub fn expand(template: &str, src: &mut dyn Source) -> String {
     if any_token && !any_value {
         return String::new();
     }
-    tidy(&out)
+    tidy(&split_styles_at_line_breaks(&out))
+}
+
+/// The renderer draws each line of a value on its own, so a span that covers a line break (a
+/// styled field with several values, say) is closed before the break and opened again after
+/// it. Unclosed spans are closed at the end, and stray ends are dropped.
+fn split_styles_at_line_breaks(text: &str) -> String {
+    if !text.contains(STYLE_START) && !text.contains(STYLE_END) {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut open: Vec<String> = Vec::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            STYLE_START => {
+                let options: String = chars
+                    .by_ref()
+                    .take_while(|c| *c != STYLE_OPTIONS_END)
+                    .collect();
+                out.push(STYLE_START);
+                out.push_str(&options);
+                out.push(STYLE_OPTIONS_END);
+                open.push(options);
+            }
+            STYLE_END => {
+                if open.pop().is_some() {
+                    out.push(STYLE_END);
+                }
+            }
+            '\n' => {
+                out.extend(std::iter::repeat_n(STYLE_END, open.len()));
+                out.push('\n');
+                for options in &open {
+                    out.push(STYLE_START);
+                    out.push_str(options);
+                    out.push(STYLE_OPTIONS_END);
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.extend(std::iter::repeat_n(STYLE_END, open.len()));
+    out
+}
+
+/// Is there anything to see in a line of expanded text: text or a picture, not only style marks?
+fn is_visible(line: &str) -> bool {
+    segments(line).iter().any(|s| match s {
+        Segment::Text(t) => !t.trim().is_empty(),
+        Segment::Picture(_) => true,
+        _ => false,
+    })
 }
 
 /// Cleans up leftovers of empty tokens: "\user" when there's no domain, trailing spaces, blank lines.
@@ -312,7 +478,7 @@ fn tidy(s: &str) -> String {
             };
             t.to_string()
         })
-        .filter(|l| !l.is_empty())
+        .filter(|l| is_visible(l))
         .collect();
     lines.join("\n")
 }
@@ -403,6 +569,57 @@ mod tests {
         assert_eq!(paths, ["a.png", "C:\\b.png"]);
         // Text with no pictures comes back the same.
         assert_eq!(map_pictures("{{a}} {b:c} d", |_, _| {}), "{{a}} {b:c} d");
+    }
+
+    #[test]
+    fn styles() {
+        let text = expand(
+            "{style:b|color=#FFFF0000}Host{/style} {style:i|font=Consolas|size=12}{ComputerName}{/style}",
+            &mut src(),
+        );
+        assert_eq!(
+            segments(&text),
+            [
+                Segment::StyleStart(SpanStyle {
+                    bold: Some(true),
+                    color: Some("#FFFF0000".into()),
+                    ..Default::default()
+                }),
+                Segment::Text("Host"),
+                Segment::StyleEnd,
+                Segment::Text(" "),
+                Segment::StyleStart(SpanStyle {
+                    italic: Some(true),
+                    font: Some("Consolas".into()),
+                    size: Some(12.0),
+                    ..Default::default()
+                }),
+                Segment::Text("PC1"),
+                Segment::StyleEnd,
+            ]
+        );
+        assert_eq!(strip_pictures(&text), "Host PC1");
+        // Styles don't count as values: an all-empty line is still hidden.
+        assert_eq!(expand("{style:b}{Empty}{/style}", &mut src()), "");
+        // A span over a multi-value field is split at the line break.
+        let multi = expand("{style:u}{IPv4}{/style}", &mut src());
+        let lines: Vec<&str> = multi.split('\n').collect();
+        assert_eq!(lines.len(), 2);
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.starts_with(STYLE_START) && l.ends_with(STYLE_END))
+        );
+        assert_eq!(strip_pictures(lines[1]), "192.168.1.5 (Wi-Fi)");
+        // Off switches, round trip, and the `{/style}` token survives map_pictures.
+        let s = SpanStyle::parse("b=0| I |u=off|size=x|font=");
+        assert_eq!(
+            (s.bold, s.italic, s.underline, s.size, s.font.clone()),
+            (Some(false), Some(true), Some(false), None, None)
+        );
+        assert_eq!(SpanStyle::parse(&s.to_arg()), s);
+        let t = "{style:b}a{/style} {picture:x.png}";
+        assert_eq!(map_pictures(t, |_, _| {}), t);
     }
 
     #[test]

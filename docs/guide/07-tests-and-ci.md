@@ -66,14 +66,24 @@ check every detail, but it runs the real program end to end.
   with and without the pictures and the two images compared. Only the deliberately missing
   picture may be reported in the log, and the text outputs must leave pictures out;
 - the CSV inventory export appends rows;
-- applying the wallpaper to the desktop and restoring it both work;
+- BgInfo's command line works (a `.bgi` named on its own with `/timer:0 /nolicprompt`, and an
+  unsupported `/taskbar` is refused), applying the wallpaper to the desktop with `/timer:0`
+  works, and restoring it works;
 - the watcher starts, does its first redraw in a child process, uses almost no CPU when idle,
   stays within 384 KB of an empty windowed program
-  ([`examples/floor.rs`](../../engine/examples/floor.rs)), loads no drawing or WMI libraries,
-  and stops on `--stop`.
+  ([`examples/floor.rs`](../../engine/examples/floor.rs)), loads no drawing or WMI libraries
+  and none of the settings window's (`DeskInfo.dll`, .NET, WinUI), and stops on `--stop`.
 
-[`ci/settings-smoke.ps1`](../../ci/settings-smoke.ps1) opens the settings and info windows and
-takes screenshots.
+These run against the published `DeskInfo.exe`, the single file people download, so they also
+prove that the settings window packed inside it costs the watcher nothing.
+
+[`ci/settings-smoke.ps1`](../../ci/settings-smoke.ps1) runs `DeskInfo.exe --settings` and
+`--info` (after installing the Windows App Runtime, which a fresh runner doesn't have), finds
+the window in the copy DeskInfo unpacks it into, checks each window appears and that
+`DeskInfo.dll` really loaded (if it can't, DeskInfo
+quietly falls back to Notepad or a message box, which would otherwise look like a pass), and
+takes screenshots. Then it checks BgInfo's countdown: `DeskInfo.exe /timer:5` opens the window,
+and with nobody touching it, the window closes by itself and the desktop is drawn.
 
 ## CI: what runs on every push
 
@@ -82,11 +92,15 @@ are in [`.github/workflows/build.yml`](../../.github/workflows/build.yml):
 
 ```mermaid
 flowchart LR
-    P[git push] --> E["engine (x64, arm64)<br/>tests, clippy, build,<br/>smoke tests"]
-    P --> S["settings (x64, arm64)<br/>clippy, build"]
-    E --> K["package<br/>zip, screenshots,<br/>release on v* tags"]
-    S --> K
+    P[git push] --> C["checks (x64)<br/>cargo test, fmt, clippy,<br/>dotnet build (warnings are errors)"]
+    C --> B["publish (x64, arm64)<br/>DeskInfo.dll, then DeskInfo.exe<br/>with it packed inside"]
+    B --> S["smoke tests (x64)<br/>engine, watcher memory,<br/>settings window"]
+    S --> K["DeskInfo-win-*.exe, screenshots,<br/>release on v* tags"]
 ```
+
+It's one job per architecture, because one `dotnet publish` builds the whole app (see
+[chapter 9](09-one-program.md)). The x64 runner can't run arm64 code, so the arm64 job only
+builds.
 
 `clippy` is Rust's linter: it flags code that works but could be clearer or is probably a
 mistake. CI runs it with `-D warnings`, so any warning fails the build.
@@ -102,6 +116,17 @@ cargo clippy -- -D warnings
 cargo build --release
 target\release\DeskInfo.exe --preview shots
 ```
+
+With the .NET 10 SDK too, build the whole app and run the same smoke tests as CI (from
+PowerShell, in the repository root):
+
+```powershell
+cd settings; dotnet publish -c Release -r win-x64 -o ..\dist\DeskInfo; cd ..
+./ci/settings-smoke.ps1 -Dir dist/DeskInfo -Out settings-smoke
+```
+
+`ci/smoke.ps1` also changes your real wallpaper (and puts it back with `--restore`), so it's
+best left to CI.
 
 On Linux or macOS you can run the unit tests, and check that the Windows code compiles:
 

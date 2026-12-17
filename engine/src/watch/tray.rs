@@ -159,13 +159,15 @@ fn show_menu(hwnd: HWND) {
 /// A menu item was chosen.
 pub fn on_menu_command(hwnd: HWND, id: usize) {
     match id {
-        // Info and restore run in their own process, so the watcher never loads the drawing
-        // or WMI code.
+        // Info, settings and restore run in their own process, so the watcher never loads the
+        // drawing, WMI, .NET or WinUI code, and has nothing left over when they close.
         ID_INFO => {
             let _ = spawn_self(&["--info"]);
         }
         ID_REFRESH => super::raise(hwnd, reason::MANUAL),
-        ID_SETTINGS => crate::launch::open_settings(&super::config_path()),
+        ID_SETTINGS => {
+            let _ = spawn_self(&["--settings"]);
+        }
         ID_EXIT => {
             with(|w| w.quit = true);
         }

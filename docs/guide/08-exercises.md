@@ -52,7 +52,7 @@ Show the battery level, like "87 % (charging)", or nothing on a desktop PC.
 
 - Add `("Battery", "Battery level")` to `TOKENS` in
   [`sysinfo/mod.rs`](../../engine/src/sysinfo/mod.rs), so it shows up in `--tokens` and the
-  settings app.
+  settings window.
 - Add a `"battery" => battery()` arm to `value` in
   [`sysinfo/system.rs`](../../engine/src/sysinfo/system.rs).
 - Windows' `GetSystemPowerStatus` fills in a `SYSTEM_POWER_STATUS` struct (an out parameter,
@@ -75,8 +75,8 @@ Add a "Bottom, full width" position where the panel stretches across the bottom 
   [`layout.rs`](../../engine/src/layout.rs) `place_panel`. Both have tests.
 - You'll need a way to say "full width": a new `HAlign` variant like `Stretch`? Adding a variant
   makes the compiler list every `match` that must handle it.
-- The settings app's list of positions is `POSITIONS` in
-  [`settings/src/app/mod.rs`](../../settings/src/app/mod.rs).
+- The settings window's grid of positions is in `Layout` in
+  [`settings/Views/SettingsPages.cs`](../../settings/Views/SettingsPages.cs).
 
 </details>
 
@@ -107,8 +107,9 @@ people name the colour instead: `{picture:logo.png|transparent=#FFFFFF}`.
   `clear_background`. Pixels there are blue, green, red, alpha, and **premultiplied** (see
   [chapter 4](04-windows-concepts.md#pictures-and-transparency)). For a solid colour that makes
   no difference.
-- The settings app's switch is in `picture_options` in
-  [`line_editor.rs`](../../settings/src/app/pages/line_editor.rs).
+- The settings window's switch is in `PictureSizeCommand` in
+  [`ContentView.cs`](../../settings/Views/ContentView.cs); the token is read and written by
+  `PictureRef` in [`Text/Markup.cs`](../../settings/Text/Markup.cs).
 
 </details>
 
@@ -127,7 +128,27 @@ Let a picture be sized by its height: `{picture:logo.png|height=48}`.
 
 </details>
 
-## 9. Think about it
+## 9. Check that the window code matches the exe
+
+The published `DeskInfo.exe` carries its own `DeskInfo.dll`, so those two always match. But
+when a `DeskInfo.dll` sits next to the exe (how the unpacked copy runs, and how you may run a
+build while working on it), someone could copy a new exe over an old DLL. Make `DeskInfo.exe`
+refuse to call into a `DeskInfo.dll` from another version, and fall back to Notepad instead.
+
+<details><summary>Hints</summary>
+
+- Read [chapter 9](09-one-program.md) first: everything happens in
+  [`engine/src/ui.rs`](../../engine/src/ui.rs) and [`settings/Program.cs`](../../settings/Program.cs).
+- Export a second function from C#: `[UnmanagedCallersOnly(EntryPoint = "deskinfo_ui_version")]`
+  returning a number both sides agree on (an `int` crosses the boundary without any conversion).
+- In `ui::run`, look it up with `GetProcAddress` like `deskinfo_ui_main`. A DLL too old to have
+  it returns `None`: that's a mismatch too.
+- Where does the number live so the two sides can't drift apart? (A constant in each language,
+  and a test or a CI step that compares them, is one answer.)
+
+</details>
+
+## 10. Think about it
 
 - Why does `State::save` write to a temporary file and rename it, instead of writing
   `state.json` directly?
@@ -136,3 +157,6 @@ Let a picture be sized by its height: `{picture:logo.png|height=48}`.
 - The watcher redraws in a child process. List what gets simpler and what gets harder because of
   that choice.
 - Why are file names like `monitor0_2560x1440_20261203140509123.png` new every time?
+- The settings window's code is a DLL that `DeskInfo.exe` loads by hand, not one it imports.
+  What would change if `DeskInfo.exe` imported `deskinfo_ui_main` like it imports `user32.dll`
+  functions? (Think about the watcher, and about someone who copies only the exe.)
