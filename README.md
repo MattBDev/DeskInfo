@@ -192,3 +192,11 @@ measurements are in [docs/NOTES.md](docs/NOTES.md).
 Start at [docs/guide/](docs/guide/README.md). It's written for students who know Java or Python
 and explains the Rust, the C pointers and strings, and the Windows ideas the code uses, then
 walks through a redraw step by step.
+
+## BgInfo
+
+DeskInfo is an independent program, not made, supported or endorsed by Microsoft or
+Sysinternals. BgInfo is Microsoft's. DeskInfo contains no BgInfo code or files and doesn't need
+BgInfo installed; it reads `.bgi` files, whose format was worked out only by saving files in
+BgInfo and comparing them ([docs/bgi-format.md](docs/bgi-format.md)), never by taking BgInfo
+apart, which its licence forbids.

@@ -39,8 +39,11 @@ and [`tools/bgi_diff.py`](../../tools/bgi_diff.py) prints what changed between t
 python -I tools/bgi_diff.py samples/04-pos-top-right.bgi samples/04-pos-top-left.bgi
 ```
 
-This is called **reverse engineering**. It's slow, but it's honest: every statement in the spec
-is marked as confirmed by a sample, or as a guess.
+DeskInfo's importer is **recreated** this way, from what BgInfo saves: only the *files* are
+studied, never BgInfo. BgInfo's licence forbids taking the program apart (decompiling or
+disassembling `Bginfo.exe`), and this method never needs to: BgInfo is only used the normal
+way, to save files. It's slow, but it's honest: every statement in the spec is
+marked as confirmed by a sample, or as a guess.
 
 **So far:** an undocumented format is learned one setting at a time, by comparing files.
 

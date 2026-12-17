@@ -1,6 +1,6 @@
 # `.bgi` samples
 
-These files were saved with BGInfo 4.34 (`Bginfo64.exe`) using **File › Save As**, on 2026-12-09. Each file changes one setting from the file before it. The samples are cumulative, so later files keep the earlier changes. Compare any two with `python -I tools/bgi_diff.py A.bgi B.bgi`.
+These files were saved with BGInfo 4.34 (`Bginfo64.exe`) using **File › Save As**, on 2026-12-09. They hold only settings chosen for these tests; none of BGInfo's own files are here, and BGInfo's licence doesn't allow adding them. Each file changes one setting from the file before it. The samples are cumulative, so later files keep the earlier changes. Compare any two with `python -I tools/bgi_diff.py A.bgi B.bgi`.
 
 | File | Change from previous | Records that changed |
 | ---- | -------------------- | -------------------- |

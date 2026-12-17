@@ -65,10 +65,10 @@ One line each. The chapter in brackets explains it more fully; [T] is
 | **Private-use character** | Unicode code points like `U+E000` left for programs' own use. DeskInfo marks pictures in text with two of them. [5] |
 | **Process** | A running program with its own memory. [4] |
 | **`PWSTR` / `PCWSTR`** | Pointer to a UTF-16 string ending in 0 (the C one is read-only). [3] |
+| **Recreating a format** | Writing your own reader for a file format by studying the files a program saves: change one setting, save, compare. DeskInfo's `.bgi` importer is recreated this way; BgInfo itself is never taken apart, which its licence forbids. [B] |
 | **Registry** | Windows' settings database of keys and values. [4] |
 | **Relative path** | A path without a drive, like `logo.png`, found from a starting folder: for pictures, the profile's folder. [6] |
 | **`Result<T, E>`** | `Ok(value)` or `Err(error)`: Rust's replacement for exceptions. [2] |
-| **Reverse engineering** | Working out how something works from the outside, e.g. a file format by comparing saved files. [B] |
 | **RTF** | Rich Text Format: text plus control words like `\b` (bold) and `{ }` groups. BgInfo keeps its layout in it. [B] |
 | **Slice** (`&str`, `&[T]`) | A borrowed view into part of a string or list. [2] |
 | **Smoke test** | A quick end-to-end run of the real program to check nothing is badly broken. [7] |

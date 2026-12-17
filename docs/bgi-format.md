@@ -1,6 +1,8 @@
 # BGInfo `.bgi` file format
 
-This spec was reverse-engineered from Sysinternals BGInfo **4.34** (`Bginfo64.exe`) on 2026-12-09. Every statement marked ✅ was confirmed by changing one setting in BGInfo's GUI, saving the file, and diffing it against the previous file (see [`samples/`](../samples/README.md)). Statements marked ❔ are inferred and have not been confirmed.
+This spec was worked out from the `.bgi` files that Sysinternals BGInfo **4.34** saves, on 2026-12-09, by using BGInfo the ordinary way and comparing what it saved. Every statement marked ✅ was confirmed by changing one setting in BGInfo's GUI, saving the file, and diffing it against the previous file (see [`samples/`](../samples/README.md)). Statements marked ❔ are inferred and have not been confirmed.
+
+**Only the saved files were studied, never the program.** BGInfo's licence (the Sysinternals Software License Terms) forbids taking `Bginfo.exe` apart (decompiling or disassembling it) and redistributing it. So nobody has opened, disassembled or debugged BGInfo for this, and nothing of BGInfo is in this repository or needed to build or run DeskInfo. Keep it that way: learn more about the format only by saving files in BGInfo and comparing them, and never commit BGInfo's program files.
 
 Reference implementation: [`tools/bgi_format.py`](../tools/bgi_format.py) (the container) and [`tools/bgi_parse.py`](../tools/bgi_parse.py) (the typed model). The parser reads and rewrites all 23 samples byte for byte, and BGInfo opens a file produced by the writer correctly.
 
