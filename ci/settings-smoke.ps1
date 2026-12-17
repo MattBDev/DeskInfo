@@ -4,8 +4,8 @@
 # takes screenshots. The window runs in the copy DeskInfo unpacks to %LOCALAPPDATA%\DeskInfo\ui
 # (engine/src/unpack.rs), a child of the process started here, and needs the Windows App Runtime
 # installed (the workflow installs it).
-# Then checks BgInfo's countdown: DeskInfo.exe /timer:N shows the window, and when nobody touches
-# it, closes it by itself and draws.
+# Then checks that Insert field lists the fields, and BgInfo's countdown: DeskInfo.exe /timer:N
+# shows the window, and when nobody touches it, closes it by itself and draws.
 # Usage: pwsh ci/settings-smoke.ps1 -Dir pkg\DeskInfo -Out dir
 param([Parameter(Mandatory)] [string] $Dir, [Parameter(Mandatory)] [string] $Out)
 $ErrorActionPreference = 'Stop'
@@ -63,6 +63,41 @@ foreach ($case in @(@{ name = 'settings'; args = @('--settings') }, @{ name = 'i
     $p.Kill(); $p.WaitForExit(5000) | Out-Null
     if (-not $started.HasExited) { $started.WaitForExit(5000) | Out-Null }
 }
+# Insert field: the flyout lists every field the engine knows before anything is typed, and
+# narrows as you type. (It once showed nothing: an AutoSuggestBox's pop-up inside a flyout.)
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$A = [Windows.Automation.AutomationElement]
+function ById($root, $id) { $root.FindFirst([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
+function ListItems($list) { @($list.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem))) }
+$started = Start-Process $exe -ArgumentList '--settings' -PassThru
+$clock = [System.Diagnostics.Stopwatch]::StartNew()
+do { Start-Sleep -Milliseconds 250; $w = WindowProcess $started } until ($started.HasExited -or $w -or $clock.Elapsed.TotalSeconds -ge 45)
+$all = 0; $ip = 0; $detail = 'no window'
+if ($w) {
+    try {
+        Start-Sleep -Seconds 5 # the window asks DeskInfo.exe for the fields after it opens
+        $root = $A::FromHandle($w.MainWindowHandle)
+        $button = ById $root 'InsertField'
+        if (-not $button) { # in the toolbar's "More options" menu when the window is narrow
+            (ById $root 'MoreButton').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Seconds 1
+            $button = ById $root 'InsertField'
+        }
+        $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Seconds 2
+        $list = ById $root 'FieldList'
+        $all = if ($list) { (ListItems $list).Count } else { 0 }
+        Shot 'insert-field.png'
+        (ById $root 'FieldSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('ip'); Start-Sleep -Seconds 1
+        $ip = if ($list) { (ListItems $list).Count } else { 0 }
+        $detail = "fields listed with nothing typed: $all, after typing 'ip': $ip"
+    }
+    catch { $detail = "UI Automation failed: $($_.Exception.Message)" }
+    $w.Kill(); $w.WaitForExit(5000) | Out-Null
+}
+if (-not $started.HasExited) { $started.WaitForExit(5000) | Out-Null }
+$ok = $all -ge 20 -and $ip -ge 1 -and $ip -lt $all
+$rows += "| $(if ($ok) { '✅' } else { '❌' }) | insert field | $detail |"
+if (-not $ok) { $failed += 'insert field' }
+
 # BgInfo's countdown: the window opens, nobody touches it, it closes by itself and DeskInfo draws.
 $rendered = Join-Path $env:LOCALAPPDATA 'DeskInfo\rendered'
 $before = Get-Date

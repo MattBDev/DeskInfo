@@ -82,7 +82,9 @@ prove that the settings window packed inside it costs the watcher nothing.
 the window in the copy DeskInfo unpacks it into, checks each window appears and that
 `DeskInfo.dll` really loaded (if it can't, DeskInfo
 quietly falls back to Notepad or a message box, which would otherwise look like a pass), and
-takes screenshots. Then it checks BgInfo's countdown: `DeskInfo.exe /timer:5` opens the window,
+takes screenshots. It opens **Insert field** through UI Automation and checks the list holds
+every field before anything is typed and fewer after typing `ip`. Then it checks BgInfo's
+countdown: `DeskInfo.exe /timer:5` opens the window,
 and with nobody touching it, the window closes by itself and the desktop is drawn.
 
 ## CI: what runs on every push

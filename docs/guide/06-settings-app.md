@@ -43,7 +43,11 @@ The preview runs on a copy of the profile in a temporary folder, so
 
 The Content page is a rich-text editor, like BgInfo's: each paragraph is one line of the panel,
 written as *label*, Tab, *value*. The toolbar changes font, size, bold, italic, underline,
-colour, bullets and alignment, and inserts fields, pictures and separators.
+colour, bullets and alignment, and inserts fields, pictures and separators. **Insert field**
+opens a search box over a list of every field (from `DeskInfo.exe --tokens --json`); the list
+shows them all until you type, then only the matches. Click one or press Enter to insert it.
+(It's a plain `ListView` in the flyout: an `AutoSuggestBox`'s own pop-up never opened inside the
+toolbar's flyout, so its list stayed empty.)
 
 The editor is a WinUI `RichEditBox`, but `config.json` stores lines as text with markup:
 

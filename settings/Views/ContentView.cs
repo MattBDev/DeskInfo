@@ -475,52 +475,110 @@ public sealed partial class ContentView : UserControl
         return button;
     }
 
+    /// <summary>
+    /// "Insert field": a search box over a list of every field the engine knows
+    /// (<c>DeskInfo.exe --tokens --json</c>). The list is always shown, all of it until something
+    /// is typed, then only the fields whose name or description match. Click a field, or press
+    /// Enter, to insert it at the cursor.
+    /// </summary>
+    /// <remarks>
+    /// This was an <see cref="AutoSuggestBox"/>, but its suggestion pop-up never opened inside the
+    /// toolbar's flyout (a pop-up in a pop-up), so the list stayed empty. A plain list in the
+    /// flyout has no such problem and shows every field without typing.
+    /// </remarks>
     private AppBarButton FieldCommand()
     {
-        var search = new AutoSuggestBox
-        {
-            PlaceholderText = "Search fields: IP, disk, user, memory…",
-            QueryIcon = new SymbolIcon(Symbol.Find),
-            Width = 380,
-        };
+        var search = new TextBox { PlaceholderText = "Search fields: IP, disk, user, memory…" };
         AutomationProperties.SetAutomationId(search, "FieldSearch");
         AutomationProperties.SetName(search, "Search fields");
-        var flyout = new Flyout { Content = search };
-        var button = new AppBarButton { Icon = new FontIcon { Glyph = "" }, Label = "Insert field", Flyout = flyout };
+        var list = new ListView
+        {
+            SelectionMode = ListViewSelectionMode.Single,
+            IsItemClickEnabled = true,
+            MaxHeight = 380,
+        };
+        AutomationProperties.SetAutomationId(list, "FieldList");
+        AutomationProperties.SetName(list, "Fields");
+        var empty = new TextBlock { Margin = new Thickness(12, 8, 12, 8), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        var panel = new StackPanel { Width = 440, Spacing = 8 };
+        panel.Children.Add(search);
+        panel.Children.Add(list);
+        panel.Children.Add(empty);
+        var flyout = new Flyout { Content = panel };
+        var button = new AppBarButton { Icon = new FontIcon { Glyph = "\uE943" }, Label = "Insert field", Flyout = flyout };
         ToolTipService.SetToolTip(button, "Insert a field ({IPv4}, {Disks}…)");
         AutomationProperties.SetAutomationId(button, "InsertField");
 
-        List<string> Matches(string text) => _vm.Tokens
-            .Where(t => text.Length == 0 || t.Token.Contains(text, StringComparison.OrdinalIgnoreCase)
-                        || t.Description.Contains(text, StringComparison.OrdinalIgnoreCase))
-            .Select(t => $"{t.Token}  —  {t.Description}")
-            .ToList();
-        // Items, not ItemsSource: a List<string> given as ItemsSource fails with E_INVALIDARG here.
+        static ListViewItem Row(string token, string description)
+        {
+            var grid = new Grid { ColumnSpacing = 12 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.Children.Add(new TextBlock { Text = token, FontFamily = new FontFamily("Consolas"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            var text = new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap, Opacity = 0.75, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(text, 1);
+            grid.Children.Add(text);
+            var item = new ListViewItem { Content = grid, Tag = token };
+            AutomationProperties.SetName(item, $"{token}, {description}");
+            return item;
+        }
         void Show(string text)
         {
-            search.Items.Clear();
-            foreach (var m in Matches(text)) search.Items.Add(m);
+            list.Items.Clear();
+            foreach (var (token, description) in _vm.Tokens.Where(t => text.Length == 0
+                         || t.Token.Contains(text, StringComparison.OrdinalIgnoreCase)
+                         || t.Description.Contains(text, StringComparison.OrdinalIgnoreCase)))
+            {
+                list.Items.Add(Row(token, description));
+            }
+            if (list.Items.Count > 0) list.SelectedIndex = 0;
+            empty.Text = _vm.Tokens.Count == 0
+                ? "The list of fields isn't loaded: DeskInfo.exe didn't answer. See the message at the bottom of the window, or the log."
+                : $"No field matches \u201c{text}\u201d.";
+            empty.Visibility = list.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            list.Visibility = list.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
+        void Insert(object? item)
+        {
+            if ((item as ListViewItem)?.Tag is not string token) return;
+            flyout.Hide();
+            Selection.TypeText(token);
+            _active.Focus(FocusState.Programmatic);
+        }
+
         flyout.Opened += (_, _) =>
         {
             search.Text = "";
             Show("");
+            list.ScrollIntoView(list.Items.FirstOrDefault());
             search.Focus(FocusState.Programmatic);
-            search.IsSuggestionListOpen = true;
         };
-        search.TextChanged += (_, e) =>
+        search.TextChanged += (_, _) => Show(search.Text.Trim());
+        search.KeyDown += (_, e) =>
         {
-            if (e.Reason == AutoSuggestionBoxTextChangeReason.UserInput) Show(search.Text.Trim());
+            switch (e.Key)
+            {
+                case Windows.System.VirtualKey.Enter:
+                    Insert(list.SelectedItem);
+                    e.Handled = true;
+                    break;
+                case Windows.System.VirtualKey.Down when list.Items.Count > 0:
+                    list.SelectedIndex = Math.Min(list.SelectedIndex + 1, list.Items.Count - 1);
+                    list.ScrollIntoView(list.SelectedItem);
+                    e.Handled = true;
+                    break;
+                case Windows.System.VirtualKey.Up when list.Items.Count > 0:
+                    list.SelectedIndex = Math.Max(list.SelectedIndex - 1, 0);
+                    list.ScrollIntoView(list.SelectedItem);
+                    e.Handled = true;
+                    break;
+            }
         };
-        search.QuerySubmitted += (_, e) =>
+        // ItemClick hands over the item's content (the Grid), not the ListViewItem: find its row.
+        list.ItemClick += (_, e) => Insert(list.Items.OfType<ListViewItem>().FirstOrDefault(i => ReferenceEquals(i.Content, e.ClickedItem)) ?? e.ClickedItem);
+        list.KeyDown += (_, e) =>
         {
-            string chosen = e.ChosenSuggestion as string ?? Matches(e.QueryText.Trim()).FirstOrDefault() ?? "";
-            int dash = chosen.IndexOf("  —  ", StringComparison.Ordinal);
-            string token = dash > 0 ? chosen[..dash] : chosen;
-            flyout.Hide();
-            if (token.Length == 0) return;
-            Selection.TypeText(token);
-            _active.Focus(FocusState.Programmatic);
+            if (e.Key == Windows.System.VirtualKey.Enter) { Insert(list.SelectedItem); e.Handled = true; }
         };
         return button;
     }
