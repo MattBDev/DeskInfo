@@ -1,0 +1,17 @@
+<!-- DeskInfo app icon for 16 and 20 px (the tray, title bars, small lists): the monitor and its
+     panel, every edge on a whole pixel of a 16-pixel grid. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <defs>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b4a96"/>
+      <stop offset="1" stop-color="#2b8ad6"/>
+    </linearGradient>
+  </defs>
+  <rect x="7" y="12" width="2" height="1" fill="#80858c"/>
+  <rect x="4" y="13" width="8" height="2" rx="1" fill="#9aa0a7"/>
+  <rect x="1" y="1" width="14" height="11" rx="1.5" fill="#33373e"/>
+  <rect x="2" y="2" width="12" height="9" fill="url(#screen)"/>
+  <rect x="8" y="3" width="5" height="6" fill="#ffffff" fill-opacity="0.35"/>
+  <rect x="9" y="4" width="3" height="1" fill="#ffffff"/>
+  <rect x="9" y="6" width="3" height="1" fill="#ffffff" fill-opacity="0.9"/>
+</svg>

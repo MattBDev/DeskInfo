@@ -2,7 +2,8 @@
 //!
 //! The settings window (`--settings`) and the small "current values" window (`--info`) are
 //! written in C#, in `settings/`. .NET's *Native AOT* compiles that code to machine code, as a
-//! DLL with no .NET install needed: `DeskInfo.dll`, next to DeskInfo.exe. This file is the only
+//! DLL with no .NET install needed: `DeskInfo.dll`, next to the DeskInfo.exe that runs it
+//! (src/unpack.rs puts it there, from inside the published exe). This file is the only
 //! place the two languages meet: one C function that the DLL exports, `deskinfo_ui_main`.
 //!
 //! **The DLL costs nothing until a window opens.** DeskInfo.exe doesn't import it (Windows would

@@ -38,6 +38,7 @@ flowchart LR
 |---|---|
 | `engine/` | `DeskInfo.exe`: collects the information, draws the images, sets the wallpaper, watches for changes, and opens the windows. About 9,800 lines of Rust, counting comments and tests. |
 | `settings/` | `DeskInfo.dll`: the settings window (live preview, rich-text editor for the lines) and the info window, which `DeskInfo.exe` loads only when one opens. C# WinUI 3, compiled with Native AOT. Its `dotnet publish` builds the whole app. |
+| `art/` | The app icon: three SVG drawings (one per size range) and `make-icon.ps1`, which turns them into `settings/Assets/AppIcon.ico`. |
 | `ci/` | Test scripts that GitHub runs on a real Windows machine after every change. |
 | `samples/` | BgInfo `.bgi` files, each changing one setting, used to work out the format. |
 | `tools/` | Python scripts that read, compare and write `.bgi` files, with their tests. |

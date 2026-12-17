@@ -193,6 +193,25 @@ adds no private bytes, unlike the writable `.data` that ruled out linking C# int
 above). CI installs the runtime (`windowsappruntimeinstall-x64.exe --quiet`) before the window
 smoke test, since a fresh runner has none, and uploads `DeskInfo-win-<arch>.exe` to releases.
 
+## The app icon (2026-12-17)
+
+A Fluent-style icon replaces BgInfo-era clip art: a monitor lit from the top, a Windows-blue
+screen with a soft bloom, and DeskInfo's frosted panel of info in the top-right corner, where the
+default profile puts it. Like Microsoft's own icons, the small sizes are drawn separately on
+their own pixel grid rather than scaled down: `art/icon-16.svg` (16, 20 px), `art/icon-32.svg`
+(24 to 40 px) and `art/icon-256.svg` (48 px and up).
+
+- `art/make-icon.ps1` has headless Edge draw them on one transparent sheet, cuts out each size
+  and writes `settings/Assets/AppIcon.ico` (PNG images inside, 60 KB). Edge is on every Windows
+  PC, so it needs no image tools. Run it after changing an SVG and commit the `.ico`.
+- `engine/build.rs` writes that `.ico` as a `.res` file (one `RT_ICON` per image and an
+  `RT_GROUP_ICON` number 1) and passes it to the linker, so DeskInfo.exe has an icon in Explorer
+  and the tray's `LoadIconW(1)` finds it. Before this, the exe had none: Explorer showed the
+  generic program icon and the tray Windows' "i".
+- The window loads the same file for its title bar and taskbar button. It wasn't being published,
+  so it never reached the window; it's packed with the window's files now. Unpacking it found a
+  bug: `unpack.rs` didn't create subfolders (`Assets\`), so the window fell back to Notepad.
+
 ## Starting like BgInfo (2026-12-17)
 
 `DeskInfo.exe` starts the way `Bginfo.exe` does, so double-clicks, shortcuts and BgInfo logon

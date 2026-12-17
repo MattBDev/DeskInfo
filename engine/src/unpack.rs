@@ -150,7 +150,12 @@ fn write_atomically(
     write: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<(), String> {
     let tmp = target.with_extension(format!("{}.tmp", std::process::id()));
-    let result = write(&tmp).and_then(|()| std::fs::rename(&tmp, target));
+    // Files can sit in folders of their own (Assets\AppIcon.ico).
+    let result = target
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| write(&tmp))
+        .and_then(|()| std::fs::rename(&tmp, target));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -167,5 +172,22 @@ fn remove_old_versions(root: &Path) {
         if dir.file_name() != WINDOW_FILES_ID {
             let _ = std::fs::remove_dir_all(dir.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_atomically;
+
+    /// A packed file in a folder of its own (`Assets\AppIcon.ico`) gets its folder made: the first
+    /// window with an icon failed to unpack without this.
+    #[test]
+    fn writes_into_new_folders() {
+        let root =
+            std::env::temp_dir().join(format!("deskinfo-unpack-test-{}", std::process::id()));
+        let target = root.join("Assets").join("AppIcon.ico");
+        write_atomically(&target, |tmp| std::fs::write(tmp, b"icon")).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"icon");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

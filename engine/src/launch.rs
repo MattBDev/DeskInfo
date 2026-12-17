@@ -22,9 +22,10 @@ use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, Message
 /// something simpler.
 fn try_window(window: Window, config: &Path, countdown: u32) -> Option<Outcome> {
     if !ui::available() {
-        log(
-            "The settings window needs DeskInfo.dll and the Windows App Runtime files next to DeskInfo.exe.",
-        );
+        // Without the runtime, runtime.rs has already logged what's missing and where to get it.
+        if !ui::window_files_here() {
+            log("This DeskInfo.exe was built without the settings window (an engine-only build).");
+        }
         return None;
     }
     match ui::run(window, config, countdown) {

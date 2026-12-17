@@ -1,0 +1,36 @@
+<!-- DeskInfo app icon for 24 to 40 px: the same picture as icon-256.svg, simplified and drawn on
+     a 32-pixel grid so its edges stay sharp. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <defs>
+    <linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4b4f57"/>
+      <stop offset="1" stop-color="#202328"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b4a96"/>
+      <stop offset="0.5" stop-color="#0f6cbd"/>
+      <stop offset="1" stop-color="#3a96dd"/>
+    </linearGradient>
+    <linearGradient id="swoosh" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#8fd3ff" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#4fb0ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c9ccd1"/>
+      <stop offset="1" stop-color="#8f949b"/>
+    </linearGradient>
+    <clipPath id="screenClip"><rect x="3" y="5" width="26" height="17" rx="1"/></clipPath>
+  </defs>
+  <rect x="14" y="23" width="4" height="4" fill="#858a91"/>
+  <rect x="9" y="26" width="14" height="2" rx="1" fill="url(#base)"/>
+  <rect x="2" y="4" width="28" height="19" rx="2.5" fill="url(#bezel)"/>
+  <rect x="3" y="5" width="26" height="17" rx="1" fill="url(#screen)"/>
+  <g clip-path="url(#screenClip)">
+    <path d="M3 20 C 10 14, 19 19, 29 11 L29 22 L3 22 Z" fill="url(#swoosh)"/>
+  </g>
+  <rect x="17" y="7" width="10" height="10" rx="1.5" fill="#ffffff" fill-opacity="0.3"/>
+  <rect x="17.5" y="7.5" width="9" height="9" rx="1" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1"/>
+  <rect x="19" y="9" width="6" height="2" rx="1" fill="#ffffff"/>
+  <rect x="19" y="12" width="6" height="1" fill="#ffffff" fill-opacity="0.9"/>
+  <rect x="19" y="14" width="5" height="1" fill="#ffffff" fill-opacity="0.9"/>
+</svg>

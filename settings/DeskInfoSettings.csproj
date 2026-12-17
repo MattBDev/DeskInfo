@@ -74,7 +74,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Content Include="Assets\AppIcon.ico" />
+    <!-- The window's title bar and taskbar icon. Published, so PublishEngine packs it into
+         DeskInfo.exe with the rest of the window's files. -->
+    <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 
@@ -120,6 +122,7 @@
       <_Packed Include="$(PublishDir)DeskInfo.dll;$(PublishDir)DeskInfo.pri;$(PublishDir)DeskInfo.pdb;$(PublishDir)*.xbf;$(PublishDir)Microsoft.*.dll;$(PublishDir)WebView2Loader.dll" />
     </ItemGroup>
     <Delete Files="@(_Packed)" />
+    <RemoveDir Directories="$(PublishDir)Assets" />
     <Copy SourceFiles="$(EngineExe)" DestinationFolder="$(PublishDir)" />
   </Target>
 </Project>

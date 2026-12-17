@@ -5,22 +5,24 @@
 //    Windows how to treat it. Ours says: we handle DPI per monitor (so Windows gives us real pixel
 //    sizes instead of blurry scaling), long paths are fine, and text is UTF-8.
 //
-//    The shipped DeskInfo.exe also needs the Windows App Runtime's list of WinUI classes in its
-//    manifest, so the settings window (DeskInfo.dll, see src/ui.rs) can find them without
-//    installing anything. The C# build writes that complete manifest (settings/app.manifest plus
-//    the runtime's list) and passes its path in DESKINFO_MANIFEST; see
-//    settings/DeskInfoSettings.csproj. A plain `cargo build` has no settings window, so it embeds
-//    the short version below.
+//    The published build embeds settings/app.manifest, whose path the C# build passes in
+//    DESKINFO_MANIFEST (settings/DeskInfoSettings.csproj); a plain `cargo build` embeds the same
+//    settings, written out below.
 // 2. It turns on delay-loading for the big graphics and COM libraries (explained below).
 // 3. It packs the settings window's own files (DeskInfo.dll and its XAML resources) into the exe,
 //    compressed, when DESKINFO_UI_DIR names the folder they were published to. That makes
 //    DeskInfo.exe one file, like Bginfo.exe; src/unpack.rs unpacks them when a window opens. The
 //    Windows App Runtime they need isn't packed: it's installed on the PC (src/runtime.rs), and
 //    the minimum version is read from settings/DeskInfoSettings.csproj here.
+// 4. It gives the exe its icon (settings/Assets/AppIcon.ico, drawn from art/*.svg), which
+//    Explorer, the taskbar and the tray (src/watch/tray.rs) show.
 fn main() {
     pack_window_files();
     runtime_version();
     let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    if msvc {
+        icon_resource();
+    }
     println!("cargo:rerun-if-env-changed=DESKINFO_MANIFEST");
     let full_manifest = std::env::var_os("DESKINFO_MANIFEST").filter(|p| !p.is_empty());
     if let (Some(path), true) = (&full_manifest, msvc) {
@@ -175,4 +177,75 @@ fn runtime_version() {
         .and_then(|rest| rest.split('"').next())
         .unwrap_or("2.0.0");
     println!("cargo:rustc-env=DESKINFO_RUNTIME_VERSION={version}");
+}
+
+/// Writes the app icon as a compiled resource file (`.res`) and hands it to the linker, which
+/// puts it in the exe as icon group 1: the first icon group is the one Explorer shows, and
+/// src/watch/tray.rs loads number 1 for the tray.
+///
+/// A `.rc` script compiled by `rc.exe` would do the same, but the `.res` format is simple enough
+/// to write here, so the build needs no Windows SDK tool. An `.ico` file is a directory of images
+/// followed by the images; in a resource, each image becomes an `RT_ICON` resource of its own and
+/// the directory an `RT_GROUP_ICON` that points at them by number.
+fn icon_resource() {
+    use std::path::PathBuf;
+    const RT_ICON: u16 = 3;
+    const RT_GROUP_ICON: u16 = 14;
+    const GROUP_ID: u16 = 1;
+
+    let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let ico_path = manifest_dir.join("../settings/Assets/AppIcon.ico");
+    println!("cargo:rerun-if-changed={}", ico_path.display());
+    let ico = std::fs::read(&ico_path).unwrap_or_else(|e| panic!("{}: {e}", ico_path.display()));
+    let u16_at = |at: usize| u16::from_le_bytes([ico[at], ico[at + 1]]);
+    let u32_at = |at: usize| u32::from_le_bytes(ico[at..at + 4].try_into().unwrap());
+    assert!(
+        u16_at(0) == 0 && u16_at(2) == 1,
+        "{} isn't an .ico file",
+        ico_path.display()
+    );
+    let count = u16_at(4) as usize;
+
+    // One resource entry: a header naming its type and number, then the data, each padded to 4.
+    fn entry(res: &mut Vec<u8>, kind: u16, id: u16, flags: u16, data: &[u8]) {
+        res.extend((data.len() as u32).to_le_bytes()); // DataSize
+        res.extend(32u32.to_le_bytes()); // HeaderSize
+        res.extend(
+            [0xFFFF, kind, 0xFFFF, id]
+                .iter()
+                .flat_map(|w: &u16| w.to_le_bytes()),
+        ); // TYPE, NAME
+        res.extend(0u32.to_le_bytes()); // DataVersion
+        res.extend(flags.to_le_bytes()); // MemoryFlags
+        res.extend(0x0409u16.to_le_bytes()); // LanguageId: English (US), as rc.exe uses by default
+        res.extend(0u32.to_le_bytes()); // Version
+        res.extend(0u32.to_le_bytes()); // Characteristics
+        res.extend(data);
+        res.resize(res.len().next_multiple_of(4), 0);
+    }
+
+    let mut res = Vec::new();
+    entry(&mut res, 0, 0, 0, &[]); // every .res file starts with this empty entry
+    let mut group = Vec::new();
+    group.extend([0u16, 1, count as u16].iter().flat_map(|w| w.to_le_bytes()));
+    for i in 0..count {
+        let dir = 6 + 16 * i;
+        let (size, offset) = (u32_at(dir + 8) as usize, u32_at(dir + 12) as usize);
+        let image_id = i as u16 + 1;
+        entry(
+            &mut res,
+            RT_ICON,
+            image_id,
+            0x1010,
+            &ico[offset..offset + size],
+        );
+        // The group's entry is the .ico's, with the image's resource number in place of its offset.
+        group.extend(&ico[dir..dir + 12]);
+        group.extend(image_id.to_le_bytes());
+    }
+    entry(&mut res, RT_GROUP_ICON, GROUP_ID, 0x1030, &group);
+
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("icon.res");
+    std::fs::write(&out, res).expect("writing icon.res");
+    println!("cargo:rustc-link-arg-bins={}", out.display());
 }
