@@ -133,8 +133,8 @@ best left to CI.
 On Linux or macOS you can run the unit tests, and check that the Windows code compiles:
 
 ```bash
-rustup target add x86_64-pc-windows-gnu
-cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
+rustup target add x86_64-pc-windows-msvc
+cargo clippy --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
 Next: [Exercises](08-exercises.md).

@@ -1,20 +1,5 @@
 # Design notes
 
-## Why MinGW is in the toolchain (and whether it's needed)
-
-**Short answer: it isn't needed to build, ship or use DeskInfo.** Only the development sandbox uses it.
-
-- Development of v2 happened in a Linux container, which can't run the MSVC linker.
-  To prove the Windows-only code (Win32, COM, Direct2D, WIC) compiles and links before every push,
-  the engine was cross-built there with `cargo build --target x86_64-pc-windows-gnu`. That target needs
-  the MinGW-w64 linker (`gcc-mingw-w64`).
-- Real builds use the **MSVC** targets (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`) on the
-  `windows-latest` GitHub Actions runner. Released binaries are MSVC builds. Nothing in the repo
-  references MinGW: no `.cargo/config.toml`, no build-script dependency, no CI step.
-- On a Windows PC with Rust installed you just run `cargo build --release` in `engine/`.
-- Drop it whenever you like. The only cost is losing the quick "does it link on Windows?" check
-  from Linux. `cargo check --target x86_64-pc-windows-msvc` still type-checks without a linker.
-
 ## Can we use WinUI "Reactor" now that the engine is Rust?
 
 There are two different Reactors:

@@ -56,7 +56,7 @@ fn main() {
     // DirectWrite, COM and the shell just because the drawing code lives in the same exe. Drawing
     // happens in short-lived child processes (see src/watch/mod.rs), where these load on first use.
     // (DeskInfo.dll, the settings window, isn't imported at all: src/ui.rs loads it by hand.)
-    // MSVC only: the MinGW linker used for local checks has no /DELAYLOAD.
+    // MSVC only: /DELAYLOAD and delayimp.lib are flags of the MSVC linker (link.exe).
     if msvc {
         for dll in [
             "d2d1.dll",
